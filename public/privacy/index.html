@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PantryPal — Privacy Policy</title>
+  <meta name="description" content="Privacy Policy for PantryPal (com.pantrypulse.app) — offline-first smart pantry, receipt OCR, barcode scanner, and nutrition tracker." />
+  <style>
+    :root {
+      --bg-top: #eaf8ff;
+      --bg-bottom: #f3fbf7;
+      --card: rgba(255, 255, 255, 0.88);
+      --border: rgba(0, 168, 132, 0.18);
+      --primary: #00a884;
+      --primary-dark: #007d63;
+      --text: #102a27;
+      --muted: #4b6561;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--text);
+      background: radial-gradient(circle at 12% 8%, rgba(0, 196, 154, 0.18), transparent 42%),
+                  linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+      min-height: 100vh;
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 36px 20px 64px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 800;
+      font-size: 1.25rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(0, 196, 154, 0.14);
+      color: var(--primary-dark);
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .lang-toggle {
+      display: inline-flex;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .lang-toggle button {
+      border: 0;
+      background: transparent;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .lang-toggle button.active {
+      background: var(--primary);
+      color: #fff;
+    }
+    .card {
+      background: var(--card);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 28px;
+      box-shadow: 0 12px 32px rgba(16, 42, 39, 0.06);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.9rem;
+      letter-spacing: -0.02em;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin-bottom: 24px;
+    }
+    h2 {
+      margin: 28px 0 10px;
+      font-size: 1.18rem;
+      color: var(--primary-dark);
+    }
+    p, li { color: #243e3a; font-size: 0.98rem; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 8px; }
+    .highlight {
+      background: rgba(0, 196, 154, 0.09);
+      border-left: 4px solid var(--primary);
+      padding: 14px 16px;
+      border-radius: 10px;
+      margin: 18px 0;
+    }
+    a { color: var(--primary-dark); }
+    footer {
+      margin-top: 28px;
+      text-align: center;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <a class="brand" href="https://pantrypal-gr.web.app/">
+        <span>PantryPal</span>
+        <span class="badge">v2.0</span>
+      </a>
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <button id="btn-en" class="active" type="button" onclick="setLang('en')">English</button>
+        <button id="btn-el" type="button" onclick="setLang('el')">Ελληνικά</button>
+      </div>
+    </div>
+
+    <main class="card">
+      <!-- ENGLISH -->
+      <article id="content-en">
+        <h1>Privacy Policy</h1>
+        <p class="meta">Effective Date: November 30, 2026 &middot; App: <strong>PantryPal</strong> (<code>com.pantrypulse.app</code>) &middot; Web: <a href="https://pantrypal-gr.web.app">pantrypal-gr.web.app</a></p>
+
+        <div class="highlight">
+          <strong>Summary:</strong> PantryPal is an <strong>offline-first</strong> app. Your pantry items, expiry dates, meal logs, nutrition goals, and shopping lists stay locally on your device. We do not require an account, do not run ads, and do not sell or share your personal data.
+        </div>
+
+        <h2>1. Data Stored on Your Device</h2>
+        <p>PantryPal stores all inventory, consumption history, meal logs, preferences, and shopping list data locally on your device (SQLite / local browser storage). This data never leaves your device unless you explicitly enable Optional Cloud Sync.</p>
+
+        <h2>2. Camera &amp; Photo Library Permissions</h2>
+        <ul>
+          <li><strong>Camera (<code>CAMERA</code>):</strong> Used solely when you choose to scan product barcodes, photograph grocery receipts for on-device text recognition (OCR), or capture food photos for meal nutrition estimation.</li>
+          <li><strong>Photo Library:</strong> Used only when you manually select an existing receipt or meal image to import.</li>
+          <li><strong>On-Device Processing:</strong> Receipt OCR (Google ML Kit / Apple Vision / Tesseract) and food image classification run locally on your device. Photos are not uploaded to PantryPal servers.</li>
+        </ul>
+
+        <h2>3. Optional Network Requests</h2>
+        <ul>
+          <li><strong>Barcode Lookup:</strong> When you scan a product barcode not found in the local catalog, PantryPal queries the public <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> API using only the barcode number to retrieve product name and nutrition facts.</li>
+          <li><strong>Optional Multi-Device Sync:</strong> Disabled by default. If you choose to pair devices with a sync code, your pantry snapshot is exchanged through the relay service (<code>ntfy.sh</code>) or a custom endpoint URL that you configure in Settings. You can disable sync at any time.</li>
+          <li><strong>ML Models &amp; App Updates:</strong> The app may download static food recognition model files hosted at <code>pantrypal-gr.web.app/models/</code> and check for over-the-air app updates via Expo Updates (<code>u.expo.dev</code>).</li>
+        </ul>
+
+        <h2>4. Notifications</h2>
+        <p>If you grant notification permission (<code>POST_NOTIFICATIONS</code>), PantryPal schedules <strong>local on-device reminders</strong> for expiring groceries and upcoming shopping trips. No remote marketing push notifications are sent.</p>
+
+        <h2>5. Data Sharing, Analytics &amp; Advertising</h2>
+        <p>PantryPal does <strong>not</strong> include third-party advertising SDKs, behavioral tracking, or data brokers. We do not sell, rent, or trade user data.</p>
+
+        <h2>6. Data Retention &amp; Deletion</h2>
+        <p>Because your data is stored locally on your device, you have full control over it. You can permanently erase all app data at any time via <strong>Settings &rarr; Clear / Reset Data</strong> inside PantryPal, or by uninstalling the app.</p>
+
+        <h2>7. Children&rsquo;s Privacy</h2>
+        <p>PantryPal does not knowingly collect personally identifiable information from children under 13 (or the applicable age of digital consent in your country).</p>
+
+        <h2>8. Changes to This Policy</h2>
+        <p>We may update this Privacy Policy as new features are added. The latest version will always be published at <a href="https://pantrypal-gr.web.app/privacy">https://pantrypal-gr.web.app/privacy</a>.</p>
+
+        <h2>9. Contact Us</h2>
+        <p>If you have any questions about this Privacy Policy or data deletion, contact the developer at <a href="mailto:greekminecraftplayer@gmail.com">greekminecraftplayer@gmail.com</a>.</p>
+      </article>
+
+      <!-- GREEK -->
+      <article id="content-el" class="hidden">
+        <h1>Πολιτική Απορρήτου</h1>
+        <p class="meta">Ημερομηνία ισχύος: 30 Νοεμβρίου 2026 &middot; Εφαρμογή: <strong>PantryPal</strong> (<code>com.pantrypulse.app</code>) &middot; Web: <a href="https://pantrypal-gr.web.app">pantrypal-gr.web.app</a></p>
+
+        <div class="highlight">
+          <strong>Σύνοψη:</strong> Το PantryPal λειτουργεί κατά προτεραιότητα <strong>εκτός σύνδεσης (offline-first)</strong>. Τα προϊόντα, οι ημερομηνίες λήξης, τα γεύματα και οι λίστες αγορών αποθηκεύονται τοπικά στη συσκευή σας. Δεν απαιτείται λογαριασμός, δεν υπάρχουν διαφημίσεις και δεν πωλούμε προσωπικά δεδομένα.
+        </div>
+
+        <h2>1. Δεδομένα στη Συσκευή σας</h2>
+        <p>Όλα τα δεδομένα αποθέματος, κατανάλωσης, γευμάτων και ρυθμίσεων αποθηκεύονται τοπικά στη συσκευή σας (SQLite / τοπική αποθήκευση). Δεν αποστέλλονται σε εξωτερικούς διακομιστές εκτός αν ενεργοποιήσετε εσείς τον προαιρετικό συγχρονισμό.</p>
+
+        <h2>2. Κάμερα &amp; Φωτογραφίες</h2>
+        <ul>
+          <li><strong>Κάμερα (<code>CAMERA</code>):</strong> Χρησιμοποιείται μόνο όταν επιλέγετε να σαρώσετε barcode, αποδείξεις σούπερ μάρκετ (OCR) ή φωτογραφίες φαγητού για υπολογισμό θερμίδων.</li>
+          <li><strong>Συλλογή φωτογραφιών:</strong> Χρησιμοποιείται μόνο όταν επιλέγετε χειροκίνητα μια εικόνα από τη συσκευή σας.</li>
+          <li><strong>Τοπική επεξεργασία:</strong> Η αναγνώριση κειμένου (ML Kit / Vision / Tesseract) και η αναγνώριση φαγητού εκτελούνται τοπικά στη συσκευή. Οι φωτογραφίες δεν ανεβαίνουν στους διακομιστές μας.</li>
+        </ul>
+
+        <h2>3. Προαιρετικές Δικτυακές Κλήσεις</h2>
+        <ul>
+          <li><strong>Αναζήτηση Barcode:</strong> Αποστέλλεται μόνο ο κωδικός barcode στο ανοιχτό API του <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> για λήψη ονόματος και διατροφικών στοιχείων προϊόντος.</li>
+          <li><strong>Προαιρετικός Συγχρονισμός Συσκευών:</strong> Απενεργοποιημένος από προεπιλογή. Μόνο εφόσον ενεργοποιήσετε κωδικό συγχρονισμού, τα δεδομένα μεταφέρονται μέσω του relay (<code>ntfy.sh</code>) ή δικού σας endpoint.</li>
+          <li><strong>Μοντέλα ML &amp; Ενημερώσεις:</strong> Λήψη στατικών μοντέλων αναγνώρισης τροφίμων από <code>pantrypal-gr.web.app/models/</code> και έλεγχος ενημερώσεων μέσω Expo Updates (<code>u.expo.dev</code>).</li>
+        </ul>
+
+        <h2>4. Ειδοποιήσεις</h2>
+        <p>Με την άδειά σας (<code>POST_NOTIFICATIONS</code>), η εφαρμογή προγραμματίζει <strong>τοπικές υπενθυμίσεις</strong> για προϊόντα που λήγουν και προγραμματισμένες αγορές.</p>
+
+        <h2>5. Διαγραφή Δεδομένων</h2>
+        <p>Μπορείτε να διαγράψετε οριστικά όλα τα δεδομένα σας ανά πάσα στιγμή από τις <strong>Ρυθμίσεις</strong> της εφαρμογής ή απεγκαθιστώντας το PantryPal.</p>
+
+        <h2>6. Επικοινωνία</h2>
+        <p>Για ερωτήσεις σχετικά με το απόρρητο, επικοινωνήστε στο <a href="mailto:greekminecraftplayer@gmail.com">greekminecraftplayer@gmail.com</a>.</p>
+      </article>
+    </main>
+
+    <footer>
+      &copy; 2026 PantryPal &middot; <a href="https://pantrypal-gr.web.app/">Open PantryPal Web</a>
+    </footer>
+  </div>
+
+  <script>
+    function setLang(lang) {
+      document.getElementById('content-en').classList.toggle('hidden', lang !== 'en');
+      document.getElementById('content-el').classList.toggle('hidden', lang !== 'el');
+      document.getElementById('btn-en').classList.toggle('active', lang === 'en');
+      document.getElementById('btn-el').classList.toggle('active', lang === 'el');
+      document.documentElement.lang = lang;
+    }
+  </script>
+</body>
+</html>
