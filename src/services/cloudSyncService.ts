@@ -5,24 +5,20 @@ import { PANTRYPAL_DEFAULT_SYNC_ENDPOINT } from './cloudflareConfig';
 const SYNC_CONFIG_KEY = 'pantrypulse_cloud_sync_v1';
 export const PANTRYPAL_WEB_URL = 'https://pantrypal-gr.web.app';
 
-export interface CloudSyncSnapshot {
-  version: number;
+export interface CloudSnapshotEnvelope {
+  version: 2;
   syncCode: string;
   deviceId: string;
   pushedAt: string;
-  revision?: number;
   lastClearedAt: string | null;
   deletedIds: string[];
   state: PersistedPantryState;
-  backend?: string;
 }
 
 export function generateSyncCode(): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
+  for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
   return out;
 }
 
@@ -32,24 +28,24 @@ export function extractSyncCodeFromInput(input: string): string {
   const qMatch = trimmed.match(/[?&]sync=([A-Za-z0-9-]+)/i);
   if (qMatch?.[1]) return qMatch[1];
   const pMatch = trimmed.match(/\/sync\/([A-Za-z0-9-]+)/i);
-  return pMatch?.[1] ?? trimmed;
+  return pMatch?.[1] ? pMatch[1] : trimmed;
 }
 
 export function normalizeSyncCode(input: string): string {
-  const raw = extractSyncCodeFromInput(input)
+  const clean = extractSyncCodeFromInput(input)
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
-  if (!raw) return '';
-  if (raw.startsWith('PP') && raw.length === 10) {
-    const rest = raw.slice(2);
-    return `PP-${rest.slice(0, 4)}-${rest.slice(4, 8)}`;
+  if (!clean) return '';
+  if (clean.startsWith('PP') && clean.length === 10) {
+    const body = clean.slice(2);
+    return `PP-${body.slice(0, 4)}-${body.slice(4, 8)}`;
   }
-  return raw;
+  return clean;
 }
 
 export function buildSyncShareUrl(syncCode: string): string {
-  const norm = normalizeSyncCode(syncCode);
-  return `${PANTRYPAL_WEB_URL}/?sync=${encodeURIComponent(norm)}`;
+  const code = normalizeSyncCode(syncCode);
+  return `${PANTRYPAL_WEB_URL}/?sync=${encodeURIComponent(code)}`;
 }
 
 export async function saveCloudSyncConfig(config: CloudSyncConfig): Promise<void> {
@@ -75,7 +71,7 @@ export async function loadCloudSyncConfig(): Promise<CloudSyncConfig> {
       }
     }
   } catch {
-    // ignore corrupted storage
+    // fallback
   }
   const fresh: CloudSyncConfig = {
     enabled: false,
@@ -90,20 +86,18 @@ export async function loadCloudSyncConfig(): Promise<CloudSyncConfig> {
   return fresh;
 }
 
-function mergeByUpdatedAt<T extends { id: string; updatedAt: string }>(
+function mergeVersionedList<T extends { id: string; updatedAt: string }>(
   local: T[],
   remote: T[],
-  deleted: Set<string>,
+  deletedIds: Set<string>,
   clearedAt: string | null
 ): T[] {
   const map = new Map<string, T>();
   for (const item of [...local, ...remote]) {
-    if (deleted.has(item.id)) continue;
+    if (deletedIds.has(item.id)) continue;
     if (clearedAt && item.updatedAt < clearedAt) continue;
     const prev = map.get(item.id);
-    if (!prev || item.updatedAt >= prev.updatedAt) {
-      map.set(item.id, item);
-    }
+    if (!prev || item.updatedAt >= prev.updatedAt) map.set(item.id, item);
   }
   return Array.from(map.values());
 }
@@ -136,10 +130,9 @@ export function mergePersistedStates(params: {
         : remoteClearedAt
       : localClearedAt || remoteClearedAt || null;
 
-  const deletedSet = new Set([...localDeletedIds, ...remoteDeletedIds]);
+  const deletedSet = new Set<string>([...localDeletedIds, ...remoteDeletedIds]);
 
-  let profile =
-    remote.profile.updatedAt > local.profile.updatedAt ? remote.profile : local.profile;
+  let profile = remote.profile.updatedAt > local.profile.updatedAt ? remote.profile : local.profile;
   if (!profile.name.trim() && (local.profile.name.trim() || remote.profile.name.trim())) {
     profile = {
       ...profile,
@@ -147,39 +140,46 @@ export function mergePersistedStates(params: {
     };
   }
 
-  const products = mergeByUpdatedAt(local.products, remote.products, deletedSet, mergedClearedAt);
-  const batches = mergeByUpdatedAt(local.batches, remote.batches, deletedSet, mergedClearedAt).sort(
+  const products = mergeVersionedList(local.products, remote.products, deletedSet, mergedClearedAt);
+  const batches = mergeVersionedList(local.batches, remote.batches, deletedSet, mergedClearedAt).sort(
     (a, b) => a.expiresAt.localeCompare(b.expiresAt)
   );
-  const meals = mergeByUpdatedAt(local.meals, remote.meals, deletedSet, mergedClearedAt).sort(
+  const meals = mergeVersionedList(local.meals, remote.meals, deletedSet, mergedClearedAt).sort(
     (a, b) => b.loggedAt.localeCompare(a.loggedAt)
   );
 
-  const eventMap = new Map<string, PersistedPantryState['events'][number]>();
+  const eventsMap = new Map<string, PersistedPantryState['events'][number]>();
   for (const ev of [...local.events, ...remote.events]) {
-    if (deletedSet.has(ev.id) || (ev.mealLogId && deletedSet.has(ev.mealLogId))) continue;
+    if (deletedSet.has(ev.id)) continue;
+    if (ev.mealLogId && deletedSet.has(ev.mealLogId)) continue;
     if (mergedClearedAt && ev.occurredAt < mergedClearedAt) continue;
-    eventMap.set(ev.id, ev);
+    eventsMap.set(ev.id, ev);
   }
-  const events = Array.from(eventMap.values()).sort((a, b) =>
+  const events = Array.from(eventsMap.values()).sort((a, b) =>
     b.occurredAt.localeCompare(a.occurredAt)
   );
 
-  const receiptMap = new Map<string, PersistedPantryState['receipts'][number]>();
+  const receiptsMap = new Map<string, PersistedPantryState['receipts'][number]>();
   for (const rc of [...local.receipts, ...remote.receipts]) {
     if (deletedSet.has(rc.id)) continue;
     if (mergedClearedAt && rc.purchasedAt < mergedClearedAt) continue;
-    receiptMap.set(rc.id, rc);
+    receiptsMap.set(rc.id, rc);
   }
-  const receipts = Array.from(receiptMap.values()).sort((a, b) =>
+  const receipts = Array.from(receiptsMap.values()).sort((a, b) =>
     b.purchasedAt.localeCompare(a.purchasedAt)
   );
 
   const manualMap = new Map<string, PersistedPantryState['manualShoppingItems'][number]>();
-  for (const item of [...local.manualShoppingItems, ...remote.manualShoppingItems]) {
-    if (deletedSet.has(item.id)) continue;
-    manualMap.set(item.id, item);
+  for (const m of [...local.manualShoppingItems, ...remote.manualShoppingItems]) {
+    if (deletedSet.has(m.id)) continue;
+    manualMap.set(m.id, m);
   }
+  const manualShoppingItems = Array.from(manualMap.values());
+
+  const checkedShoppingMap = {
+    ...local.checkedShoppingMap,
+    ...remote.checkedShoppingMap,
+  };
 
   return {
     mergedState: {
@@ -189,38 +189,35 @@ export function mergePersistedStates(params: {
       events,
       meals,
       receipts,
-      manualShoppingItems: Array.from(manualMap.values()),
-      checkedShoppingMap: { ...local.checkedShoppingMap, ...remote.checkedShoppingMap },
+      manualShoppingItems,
+      checkedShoppingMap,
     },
     mergedClearedAt,
     mergedDeletedIds: Array.from(deletedSet).slice(-300),
   };
 }
 
-function resolveSyncEndpointUrl(config: CloudSyncConfig, syncCode: string): string {
-  const custom = (config.customEndpointUrl || '').trim().replace(/\/+$/, '');
+function buildSyncTargetUrl(config: CloudSyncConfig, code: string): string {
+  const custom = config.customEndpointUrl?.trim();
   if (custom) {
-    if (custom.includes('firebaseio.com') || custom.includes('firebasedatabase.app')) {
-      return `${custom}/pantrypulse/${encodeURIComponent(syncCode)}.json`;
+    const base = custom.replace(/\/+$/, '');
+    if (base.includes('firebaseio.com') || base.includes('firebasedatabase.app')) {
+      return `${base}/pantrypulse/${encodeURIComponent(code)}.json`;
     }
-    return `${custom}/${encodeURIComponent(syncCode)}`;
+    return `${base}/${encodeURIComponent(code)}`;
   }
-  return `${PANTRYPAL_DEFAULT_SYNC_ENDPOINT}/${encodeURIComponent(syncCode)}`;
+  // Default: Private Cloudflare D1 Household Vault!
+  return `${PANTRYPAL_DEFAULT_SYNC_ENDPOINT}/${encodeURIComponent(code)}`;
 }
 
-/**
- * Pushes the household snapshot to PantryPal's private Cloudflare Worker + D1 vault
- * (or a user-supplied custom REST / Firebase RTDB endpoint).
- */
 export async function pushCloudSnapshot(
   config: CloudSyncConfig,
   state: PersistedPantryState
 ): Promise<string> {
   const code = normalizeSyncCode(config.syncCode);
   if (!code) throw new Error('Sync code is required.');
-
   const pushedAt = new Date().toISOString();
-  const payload: CloudSyncSnapshot = {
+  const envelope: CloudSnapshotEnvelope = {
     version: 2,
     syncCode: code,
     deviceId: config.deviceId,
@@ -230,49 +227,31 @@ export async function pushCloudSnapshot(
     state,
   };
 
-  const url = resolveSyncEndpointUrl(config, code);
+  const url = buildSyncTargetUrl(config, code);
   const res = await fetch(url, {
     method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Device-Id': config.deviceId,
-    },
-    body: JSON.stringify(payload),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(envelope),
   });
-
   if (!res.ok) {
-    throw new Error(`Cloudflare D1 sync push failed (HTTP ${res.status})`);
-  }
-
-  try {
-    const body = await res.json();
-    if (body?.pushedAt) return String(body.pushedAt);
-  } catch {
-    // non-JSON custom endpoint
+    throw new Error(`Cloud sync push failed (HTTP ${res.status})`);
   }
   return pushedAt;
 }
 
-/**
- * Pulls the latest merged household snapshot from Cloudflare Worker + D1.
- */
 export async function pullCloudSnapshot(
   config: CloudSyncConfig
-): Promise<CloudSyncSnapshot | null> {
+): Promise<CloudSnapshotEnvelope | null> {
   const code = normalizeSyncCode(config.syncCode);
   if (!code) return null;
 
-  const url = resolveSyncEndpointUrl(config, code);
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-  });
-
-  if (res.status === 404 || !res.ok) return null;
-
-  const parsed = await res.json().catch(() => null);
-  if (parsed && parsed.version === 2 && parsed.state) {
-    return parsed as CloudSyncSnapshot;
+  const url = buildSyncTargetUrl(config, code);
+  const res = await fetch(url, { method: 'GET' });
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (data && data.version === 2 && data.state) return data as CloudSnapshotEnvelope;
+  if (data?.snapshot && data.snapshot.version === 2 && data.snapshot.state) {
+    return data.snapshot as CloudSnapshotEnvelope;
   }
   return null;
 }

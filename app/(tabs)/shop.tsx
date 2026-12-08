@@ -1,29 +1,25 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-
-import { Badge } from '@/src/components/Badge';
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Badge, BadgeTone } from '@/src/components/Badge';
+import { GlassCard } from '@/src/components/GlassCard';
+import { KeyboardAwareContainer } from '@/src/components/KeyboardAwareContainer';
+import { DEFAULT_PRODUCTS } from '@/src/domain/catalog';
+import { AppLanguage, Product, ShoppingListItem } from '@/src/domain/types';
+import { formatEur, localizeProductName, UI_STRINGS } from '@/src/i18n/localization';
+import { computeMonthlyBudgetSummary } from '@/src/services/budgetService';
 import { formatQuantity } from '@/src/ml/nutritionCalculator';
 import { usePantry } from '@/src/store/PantryContext';
 import { Radii, Spacing } from '@/src/theme/tokens';
+import { useResponsiveLayout } from '@/src/theme/useResponsiveLayout';
 import { useTheme } from '@/src/theme/useTheme';
 
-const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const EN_DOW = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const EL_DOW = ['Κ', 'Δ', 'Τ', 'Τ', 'Π', 'Π', 'Σ'];
 
-function formatTripDate(dateKey: string): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('en-US', {
+function formatTripDate(isoDate: string, lang: AppLanguage): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString(lang === 'el' ? 'el-GR' : 'en-US', {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
@@ -32,75 +28,78 @@ function formatTripDate(dateKey: string): string {
 
 export default function ShopScreen() {
   const { palette } = useTheme();
-  const router = useRouter();
+  const { isDesktop, contentMaxWidth } = useResponsiveLayout();
   const {
     profile,
     products,
-    forecasts,
+    batches,
+    receipts,
+    deleteReceipt,
     shoppingPlan,
-    lastReminderSyncCount,
     toggleShoppingItem,
+    removeShoppingItem,
+    clearShoppingList,
     addManualShoppingItem,
     completeShoppingTrip,
     updateProfile,
+    language,
   } = usePantry();
+  const isEl = language === 'el';
+  const strings = UI_STRINGS[language];
+  const dowLabels = isEl ? EL_DOW : EN_DOW;
 
-  const [manualText, setManualText] = useState('');
+  const [itemName, setItemName] = useState('');
+  const [itemPrice, setItemPrice] = useState('2,50');
   const [toast, setToast] = useState<string | null>(null);
+
+  const budget = useMemo(
+    () =>
+      computeMonthlyBudgetSummary({
+        receipts,
+        batches,
+        products,
+        locale: isEl ? 'el-GR' : 'en-US',
+      }),
+    [receipts, batches, products, isEl]
+  );
 
   if (!profile || !shoppingPlan) return null;
 
   const checkedCount = shoppingPlan.items.filter((i) => i.isChecked).length;
 
-  const togglePreferredDay = async (dow: number) => {
-    const exists = profile.preferredShopDays.includes(dow);
-    const next = exists
+  const toggleShopDay = async (dow: number) => {
+    const next = profile.preferredShopDays.includes(dow)
       ? profile.preferredShopDays.filter((d) => d !== dow)
       : [...profile.preferredShopDays, dow].sort((a, b) => a - b);
-    if (next.length === 0) return;
-    await updateProfile({ preferredShopDays: next });
+    if (next.length > 0) await updateProfile({ preferredShopDays: next });
   };
 
-  const handleAddManual = async () => {
-    if (!manualText.trim()) return;
-    await addManualShoppingItem(manualText.trim());
-    setManualText('');
+  const handleManualAdd = async () => {
+    if (!itemName.trim()) return;
+    const price = parseFloat(itemPrice.replace(',', '.')) || 2.5;
+    await addManualShoppingItem(itemName.trim(), 'pantry', price);
+    setItemName('');
   };
 
-  const handleCompleteTrip = async () => {
-    const count = await completeShoppingTrip();
-    if (count > 0) {
-      if (Platform.OS !== 'web') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
-      setToast(`Restocked ${count} item${count > 1 ? 's' : ''} into Pantry & recalculated ML forecasts!`);
-      setTimeout(() => setToast(null), 3500);
-    }
+  const handleQuickAdd = async (prod: Product) => {
+    const label = localizeProductName(prod, language);
+    await addManualShoppingItem(label, prod.category, prod.avgUnitPrice);
+    setToast(`+ ${label}`);
+    setTimeout(() => setToast(null), 2000);
   };
 
-  const criticalItems = shoppingPlan.items.filter((i) => i.priority === 'critical');
-  const upcomingItems = shoppingPlan.items.filter((i) => i.priority === 'upcoming');
-  const optionalItems = shoppingPlan.items.filter((i) => i.priority === 'optional');
+  const urgentItems = shoppingPlan.items.filter((i) => i.priority === 'critical');
+  const soonItems = shoppingPlan.items.filter((i) => i.priority === 'upcoming');
+  const addedItems = shoppingPlan.items.filter((i) => i.priority === 'optional');
 
-  const topFastMovers = products
-    .map((p) => ({ product: p, forecast: forecasts[p.id] }))
-    .filter((x) => x.forecast && x.forecast.observationDays > 0)
-    .sort((a, b) => b.forecast.confidenceScore - a.forecast.confidenceScore)
-    .slice(0, 4);
-
-  const renderSection = (
-    title: string,
-    items: typeof shoppingPlan.items,
-    tone: 'danger' | 'warning' | 'neutral'
-  ) => {
+  const renderGroup = (title: string, items: ShoppingListItem[], tone: BadgeTone) => {
     if (items.length === 0) return null;
     return (
-      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-        <View style={[styles.rowBetween, { gap: 8 }]}>
-          <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>{title}</Text>
+      <GlassCard>
+        <View style={styles.rowBetween}>
+          <Text style={[styles.cardTitle, { color: palette.text }]}>{title}</Text>
           <Badge label={`${items.length}`} tone={tone} />
         </View>
-
         <View style={{ gap: 8 }}>
           {items.map((item) => (
             <Pressable
@@ -109,10 +108,12 @@ export default function ShopScreen() {
               style={[
                 styles.shopRow,
                 {
-                  backgroundColor: item.isChecked ? palette.surfaceMuted : palette.background,
-                  borderColor: palette.borderSubtle,
+                  backgroundColor: item.isChecked
+                    ? 'rgba(255, 255, 255, 0.35)'
+                    : 'rgba(255, 255, 255, 0.72)',
                 },
-              ]}>
+              ]}
+            >
               <Ionicons
                 name={item.isChecked ? 'checkbox' : 'square-outline'}
                 size={21}
@@ -126,388 +127,361 @@ export default function ShopScreen() {
                       color: item.isChecked ? palette.textMuted : palette.text,
                       textDecorationLine: item.isChecked ? 'line-through' : 'none',
                     },
-                  ]}>
-                  {item.name}
+                  ]}
+                >
+                  {item.productId
+                    ? localizeProductName({ id: item.productId, name: item.name }, language)
+                    : item.name}
                 </Text>
                 <Text style={[styles.itemMeta, { color: palette.textSecondary }]}>
-                  {item.packagesToBuy}× ({formatQuantity(item.recommendedQty, item.unit)}) ·{' '}
-                  {item.aisle}
+                  {item.packagesToBuy}× ({formatQuantity(item.recommendedQty, item.unit)})
                 </Text>
-                <Text style={[styles.itemReason, { color: palette.textMuted }]}>{item.reason}</Text>
               </View>
               <Text style={[styles.priceText, { color: palette.text }]}>
-                ${item.estimatedPrice.toFixed(2)}
+                {formatEur(item.estimatedPrice, language)}
               </Text>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  removeShoppingItem(item);
+                }}
+                hitSlop={8}
+                style={[styles.trashBtn, { backgroundColor: palette.dangerSoft }]}
+              >
+                <Ionicons name="trash-outline" size={16} color={palette.danger} />
+              </Pressable>
             </Pressable>
           ))}
         </View>
-      </View>
+      </GlassCard>
     );
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={[styles.header, { gap: 12 }]}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: palette.text }]}>Smart Shop</Text>
-            <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
-              Optimal trip scheduling & shelf-life-capped list
-            </Text>
-          </View>
-          <Pressable
-            onPress={() => router.push('/settings')}
-            style={[styles.iconBtn, { backgroundColor: palette.surface, borderColor: palette.border, flexShrink: 0 }]}>
-            <Ionicons name="notifications-outline" size={19} color={palette.primary} />
-          </Pressable>
+    <View style={styles.safe}>
+      <KeyboardAwareContainer
+        style={{ backgroundColor: 'transparent' }}
+        contentContainerStyle={[
+          styles.scroll,
+          isDesktop && {
+            maxWidth: contentMaxWidth,
+            width: '100%',
+            alignSelf: 'center',
+            paddingHorizontal: 28,
+            paddingTop: 26,
+            gap: 18,
+          },
+        ]}
+      >
+        <View style={styles.header}>
+          <Text style={[styles.title, { color: palette.text }]}>{strings.smartShoppingTitle}</Text>
+          {shoppingPlan.items.length > 0 && (
+            <Pressable
+              onPress={clearShoppingList}
+              style={[styles.clearBtn, { backgroundColor: palette.dangerSoft }]}
+            >
+              <Ionicons name="trash-outline" size={16} color={palette.danger} />
+              <Text style={{ color: palette.danger, fontSize: 12, fontWeight: '700' }}>
+                {isEl ? 'Άδειασμα' : 'Clear'}
+              </Text>
+            </Pressable>
+          )}
         </View>
 
         {toast && (
-          <View style={[styles.toast, { backgroundColor: palette.successSoft, borderColor: palette.success }]}>
+          <GlassCard variant="soft" contentStyle={styles.toastRow}>
             <Ionicons name="checkmark-circle" size={18} color={palette.success} />
             <Text style={[styles.toastText, { color: palette.success }]}>{toast}</Text>
-          </View>
+          </GlassCard>
         )}
 
-        {/* Optimal Trip Schedule Card */}
-        <View style={[styles.tripCard, { backgroundColor: palette.primary }]}>
+        <GlassCard variant="hero" contentStyle={{ gap: 12, padding: Spacing.lg }}>
           <View style={styles.rowBetween}>
-            <Text style={styles.tripKicker}>RECOMMENDED NEXT TRIP</Text>
-            <View style={styles.reminderChip}>
-              <Ionicons
-                name={profile.remindersEnabled ? 'notifications' : 'notifications-off'}
-                size={12}
-                color="#D8F3DC"
-              />
-              <Text style={styles.reminderText}>
-                {profile.remindersEnabled
-                  ? `Alert ${profile.reminderHour}:00${lastReminderSyncCount > 0 ? ' · Active' : ''}`
-                  : 'Alerts Off'}
+            <Text style={styles.tripKicker}>{isEl ? 'ΕΠΟΜΕΝΑ ΨΩΝΙΑ' : 'NEXT TRIP'}</Text>
+            <View style={styles.heroPill}>
+              <Text style={styles.heroPillText}>
+                {formatEur(shoppingPlan.estimatedTotal, language)}
               </Text>
             </View>
           </View>
-
-          <Text style={styles.tripTitle}>{formatTripDate(shoppingPlan.scheduledDate)}</Text>
-          <Text style={styles.tripSub}>{shoppingPlan.reason}</Text>
-
-          {/* Preferred Shopping Days Live Selector */}
-          <View style={styles.prefBox}>
-            <Text style={styles.prefLabel}>Preferred shop days (tap to reschedule live):</Text>
-            <View style={styles.dowRow}>
-              {WEEKDAYS.map((lbl, idx) => {
-                const active = profile.preferredShopDays.includes(idx);
-                return (
-                  <Pressable
-                    key={idx}
-                    onPress={() => togglePreferredDay(idx)}
-                    style={[
-                      styles.dowCircle,
-                      {
-                        backgroundColor: active ? '#FFFFFF' : 'rgba(255,255,255,0.14)',
-                      },
-                    ]}>
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: active ? palette.primary : '#FFFFFF',
-                      }}>
-                      {lbl}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+          <Text style={styles.tripTitle}>
+            {formatTripDate(shoppingPlan.scheduledDate, language)}
+          </Text>
+          <View style={styles.dowRow}>
+            {dowLabels.map((lbl, idx) => {
+              const active = profile.preferredShopDays.includes(idx);
+              return (
+                <Pressable
+                  key={idx}
+                  onPress={() => toggleShopDay(idx)}
+                  style={[
+                    styles.dowCircle,
+                    { backgroundColor: active ? '#FFFFFF' : 'rgba(255, 255, 255, 0.22)' },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: active ? palette.primary : '#FFFFFF',
+                    }}
+                  >
+                    {lbl}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-
-          <View style={[styles.tripBottom, { gap: 10 }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.totalLabel}>Estimated Basket</Text>
-              <Text style={styles.totalVal}>${shoppingPlan.estimatedTotal.toFixed(2)}</Text>
-            </View>
-            {shoppingPlan.items.length > 0 && (
-              <Pressable onPress={handleCompleteTrip} style={[styles.checkoutBtn, { flexShrink: 0 }]}>
+          {shoppingPlan.items.length > 0 && (
+            <View style={styles.tripBottom}>
+              <Text style={styles.itemCountText}>
+                {shoppingPlan.items.length}{' '}
+                {isEl ? 'προϊόντα' : shoppingPlan.items.length === 1 ? 'item' : 'items'}
+              </Text>
+              <Pressable
+                onPress={async () => {
+                  const n = await completeShoppingTrip();
+                  if (n > 0) {
+                    setToast(isEl ? `Αποθηκεύτηκαν ${n} προϊόντα` : `Restocked ${n} items`);
+                    setTimeout(() => setToast(null), 2800);
+                  }
+                }}
+                style={styles.checkoutBtn}
+              >
                 <Ionicons name="bag-check" size={16} color={palette.primary} />
                 <Text style={[styles.checkoutBtnText, { color: palette.primary }]}>
-                  {checkedCount > 0 ? `Restock ${checkedCount} Checked` : 'Complete Trip'}
+                  {checkedCount > 0 ? `${strings.restockChecked} (${checkedCount})` : strings.completeTrip}
                 </Text>
               </Pressable>
-            )}
-          </View>
-        </View>
+            </View>
+          )}
+        </GlassCard>
 
-        {/* Manual Item Quick Add */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8 }}
+        >
+          {DEFAULT_PRODUCTS.slice(0, 12).map((prod) => (
+            <Pressable
+              key={prod.id}
+              onPress={() => handleQuickAdd(prod)}
+              style={styles.quickChip}
+            >
+              <Ionicons name="add-circle" size={16} color={palette.primary} />
+              <Text style={{ color: palette.text, fontSize: 12, fontWeight: '700' }}>
+                {localizeProductName(prod, language).split(' (')[0]}
+              </Text>
+              <Text style={{ color: palette.primary, fontSize: 12, fontWeight: '800' }}>
+                {formatEur(prod.avgUnitPrice, language)}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
         <View style={styles.manualRow}>
           <TextInput
-            value={manualText}
-            onChangeText={setManualText}
-            onSubmitEditing={handleAddManual}
-            placeholder="Add extra item to shopping list..."
+            value={itemName}
+            onChangeText={setItemName}
+            onSubmitEditing={handleManualAdd}
+            placeholder={isEl ? 'Προσθήκη προϊόντος...' : 'Add item...'}
             placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              { backgroundColor: palette.surface, borderColor: palette.border, color: palette.text, flex: 1 },
-            ]}
+            style={[styles.input, { color: palette.text, flex: 1 }]}
+          />
+          <TextInput
+            value={itemPrice}
+            onChangeText={setItemPrice}
+            keyboardType="decimal-pad"
+            placeholder="€"
+            placeholderTextColor={palette.textMuted}
+            style={[styles.input, { color: palette.text, width: 72, textAlign: 'center' }]}
           />
           <Pressable
-            onPress={handleAddManual}
-            style={[styles.addManualBtn, { backgroundColor: palette.primary }]}>
-            <Ionicons name="add" size={20} color={palette.primaryText} />
+            onPress={handleManualAdd}
+            style={[styles.addManualBtn, { backgroundColor: palette.primary }]}
+          >
+            <Ionicons name="add" size={20} color="#FFFFFF" />
           </Pressable>
         </View>
 
-        {/* Dynamic Priority Shopping Lists */}
         {shoppingPlan.items.length === 0 ? (
-          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          <GlassCard contentStyle={{ alignItems: 'center', paddingVertical: 22 }}>
             <Text style={[styles.emptyText, { color: palette.textSecondary }]}>
-              {products.length === 0
-                ? 'Your shopping list is empty. Add items above manually, or stock groceries in your Pantry to enable automatic ML restock predictions.'
-                : `Your pantry is stocked for the next ${profile.shopLookaheadDays} days! No critical or upcoming items needed yet.`}
+              {isEl ? 'Η λίστα ψωνιών είναι άδεια.' : 'Your shopping list is empty.'}
             </Text>
-          </View>
+          </GlassCard>
         ) : (
           <>
-            {renderSection('Must Buy — Critical Stockout Prevention', criticalItems, 'danger')}
-            {renderSection(
-              `Stock Up — Within ${profile.shopLookaheadDays}-Day Horizon`,
-              upcomingItems,
-              'warning'
-            )}
-            {renderSection('Added Manually', optionalItems, 'neutral')}
+            {renderGroup(isEl ? 'Επείγοντα' : 'Urgent', urgentItems, 'danger')}
+            {renderGroup(isEl ? 'Σύντομα' : 'Soon', soonItems, 'warning')}
+            {renderGroup(isEl ? 'Προστέθηκαν' : 'Added', addedItems, 'neutral')}
           </>
         )}
 
-        {/* ML Consumption Insights */}
-        {topFastMovers.length > 0 && (
-          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <View style={[styles.rowBetween, { gap: 8 }]}>
-              <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>
-                Learned Household Velocity (ML)
+        <GlassCard>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="wallet-outline" size={18} color={palette.primary} />
+              <Text style={[styles.cardTitle, { color: palette.text }]}>
+                {isEl ? 'Μηνιαία Έξοδα Σούπερ Μάρκετ' : 'Monthly Grocery Spend'}
               </Text>
-              <Badge label="Bayesian-EWMA" tone="primary" />
             </View>
+            <Text style={[styles.priceText, { color: palette.primary, fontSize: 16 }]}>
+              {formatEur(budget.totalEur, language)}
+            </Text>
+          </View>
+          <Text style={[styles.itemMeta, { color: palette.textSecondary }]}>
+            {budget.monthLabel} · {budget.receiptCount}{' '}
+            {isEl
+              ? budget.receiptCount === 1
+                ? 'απόδειξη'
+                : 'αποδείξεις'
+              : budget.receiptCount === 1
+                ? 'receipt'
+                : 'receipts'}
+          </Text>
 
-            {topFastMovers.map(({ product, forecast }) => (
-              <Pressable
-                key={product.id}
-                onPress={() => router.push(`/product/${product.id}`)}
-                style={[styles.mlRow, { borderTopColor: palette.borderSubtle }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.itemName, { color: palette.text }]}>{product.name}</Text>
-                  <Text style={[styles.itemMeta, { color: palette.textSecondary }]}>
-                    {formatQuantity(forecast.dailyRateMean, forecast.unit)}/day · Safety stock{' '}
-                    {forecast.safetyStockDays}d · {forecast.observationDays} active days
+          {budget.topMerchants.length > 0 && (
+            <View style={{ gap: 6, marginTop: 4 }}>
+              {budget.topMerchants.map((m) => (
+                <View key={m.merchant} style={styles.rowBetween}>
+                  <Text numberOfLines={1} style={[styles.itemName, { color: palette.text, flex: 1 }]}>
+                    {m.merchant}
+                  </Text>
+                  <Text style={[styles.itemMeta, { color: palette.textMuted }]}>
+                    ({m.receiptCount}×)
+                  </Text>
+                  <Text style={[styles.priceText, { color: palette.text }]}>
+                    {formatEur(m.totalEur, language)}
                   </Text>
                 </View>
-                <Badge label={`${forecast.confidenceScore}% conf`} tone="success" />
-              </Pressable>
-            ))}
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+              ))}
+            </View>
+          )}
+
+          {budget.priceChanges.length > 0 && (
+            <View
+              style={{
+                gap: 6,
+                marginTop: 8,
+                paddingTop: 8,
+                borderTopWidth: 1,
+                borderTopColor: 'rgba(15,23,42,0.08)',
+              }}
+            >
+              <Text style={[styles.itemMeta, { color: palette.textSecondary, fontWeight: '800' }]}>
+                {isEl ? 'Μεταβολές Τιμών' : 'Price Changes'}
+              </Text>
+              {budget.priceChanges.map((ch) => {
+                const up = ch.deltaEur > 0;
+                return (
+                  <View key={ch.productId} style={styles.rowBetween}>
+                    <Text numberOfLines={1} style={[styles.itemName, { color: palette.text, flex: 1 }]}>
+                      {localizeProductName({ id: ch.productId, name: ch.productName }, language)}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.itemMeta,
+                        {
+                          color: up ? palette.danger : palette.primary,
+                          fontWeight: '800',
+                          fontVariant: ['tabular-nums'],
+                        },
+                      ]}
+                    >
+                      {up ? '↑' : '↓'} {formatEur(ch.previousPriceEur, language)} →{' '}
+                      {formatEur(ch.latestPriceEur, language)} ({up ? '+' : ''}
+                      {ch.deltaPct}%)
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {receipts.length > 0 && (
+            <View
+              style={{
+                gap: 8,
+                marginTop: 8,
+                paddingTop: 8,
+                borderTopWidth: 1,
+                borderTopColor: 'rgba(15,23,42,0.08)',
+              }}
+            >
+              <Text style={[styles.itemMeta, { color: palette.textSecondary, fontWeight: '800' }]}>
+                {isEl ? 'Ιστορικό Αποδείξεων' : 'Receipt History'} ({receipts.length})
+              </Text>
+              {receipts.slice(0, 12).map((rc) => {
+                const d = new Date(rc.purchasedAt).toLocaleDateString(isEl ? 'el-GR' : 'en-US', {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: '2-digit',
+                });
+                return (
+                  <View key={rc.id} style={styles.shopRow}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text numberOfLines={1} style={[styles.itemName, { color: palette.text }]}>
+                        {rc.merchantName || 'Supermarket'}
+                      </Text>
+                      <Text style={[styles.itemMeta, { color: palette.textMuted }]}>
+                        {d} · {rc.parsedItemCount}{' '}
+                        {isEl ? 'είδη' : rc.parsedItemCount === 1 ? 'item' : 'items'}
+                      </Text>
+                    </View>
+                    <Text style={[styles.priceText, { color: palette.text }]}>
+                      {formatEur(rc.total, language)}
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        deleteReceipt(rc.id);
+                        setToast(isEl ? 'Διαγράφηκε από το ιστορικό' : 'Removed from history');
+                        setTimeout(() => setToast(null), 2000);
+                      }}
+                      hitSlop={8}
+                      style={[styles.trashBtn, { backgroundColor: palette.dangerSoft }]}
+                    >
+                      <Ionicons name="trash-outline" size={15} color={palette.danger} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </GlassCard>
+      </KeyboardAwareContainer>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  scroll: {
-    padding: Spacing.lg,
-    paddingBottom: 44,
-    gap: 14,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  title: {
-    fontSize: 25,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-  },
-  subtitle: {
-    fontSize: 13,
-    marginTop: 2,
-  },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: Radii.full,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    borderRadius: Radii.md,
-    borderWidth: 1,
-  },
-  toastText: {
-    fontSize: 13,
-    fontWeight: '600',
-    flex: 1,
-  },
-  tripCard: {
-    borderRadius: Radii.lg,
-    padding: Spacing.md + 4,
-    gap: 10,
-  },
-  tripKicker: {
-    color: '#D8F3DC',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
-  reminderChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-  },
-  reminderText: {
-    color: '#D8F3DC',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  tripTitle: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '700',
-    letterSpacing: -0.4,
-  },
-  tripSub: {
-    color: '#D8F3DC',
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  prefBox: {
-    gap: 8,
-    marginTop: 4,
-  },
-  prefLabel: {
-    color: '#B7E4C7',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  dowRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  dowCircle: {
-    flex: 1,
-    height: 32,
-    borderRadius: 99,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tripBottom: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 6,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.16)',
-  },
-  totalLabel: {
-    color: '#B7E4C7',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  totalVal: {
-    color: '#FFFFFF',
-    fontSize: 21,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  checkoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: Radii.full,
-  },
-  checkoutBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  manualRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: Radii.md,
-    paddingHorizontal: 12,
-    height: 44,
-    fontSize: 14,
-  },
-  addManualBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: Radii.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  card: {
-    borderRadius: Radii.lg,
-    borderWidth: 1,
-    padding: Spacing.md,
-    gap: 10,
-  },
-  cardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  rowBetween: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  shopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 11,
-    borderRadius: Radii.md,
-    borderWidth: 1,
-  },
-  itemName: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  itemMeta: {
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  itemReason: {
-    fontSize: 11,
-  },
-  priceText: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  emptyText: {
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  mlRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 10,
-    borderTopWidth: 1,
-    gap: 8,
-  },
+  safe: { flex: 1, backgroundColor: 'transparent' },
+  scroll: { padding: Spacing.lg, paddingBottom: 44, gap: 14 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  title: { fontSize: 26, fontWeight: '800', letterSpacing: -0.6 },
+  clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 8, borderRadius: Radii.full },
+  toastRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
+  toastText: { fontSize: 13, fontWeight: '700', flex: 1 },
+  tripKicker: { color: 'rgba(255, 255, 255, 0.88)', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  heroPill: { backgroundColor: 'rgba(255, 255, 255, 0.24)', borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.42)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  heroPillText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  tripTitle: { color: '#FFFFFF', fontSize: 23, fontWeight: '800', letterSpacing: -0.4 },
+  dowRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
+  dowCircle: { flex: 1, height: 34, borderRadius: 99, alignItems: 'center', justifyContent: 'center' },
+  tripBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTopWidth: 1, borderTopColor: 'rgba(255, 255, 255, 0.24)' },
+  itemCountText: { color: 'rgba(255, 255, 255, 0.92)', fontSize: 14, fontWeight: '700' },
+  checkoutBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFFFFF', paddingHorizontal: 15, paddingVertical: 9, borderRadius: Radii.full },
+  checkoutBtnText: { fontSize: 13, fontWeight: '800' },
+  quickChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radii.full, backgroundColor: 'rgba(255, 255, 255, 0.72)', borderColor: 'rgba(255, 255, 255, 0.95)', borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  manualRow: { flexDirection: 'row', gap: 8 },
+  input: { borderWidth: 1.25, borderColor: 'rgba(255, 255, 255, 0.92)', backgroundColor: 'rgba(255, 255, 255, 0.72)', borderRadius: Radii.md, paddingHorizontal: 13, height: 46, fontSize: 14, fontWeight: '500' },
+  addManualBtn: { width: 46, height: 46, borderRadius: Radii.md, alignItems: 'center', justifyContent: 'center' },
+  cardTitle: { fontSize: 15, fontWeight: '800' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  shopRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: Radii.md, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.9)' },
+  itemName: { fontSize: 14, fontWeight: '700' },
+  itemMeta: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  priceText: { fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  trashBtn: { padding: 7, borderRadius: Radii.sm },
+  emptyText: { fontSize: 13, fontWeight: '600' },
 });

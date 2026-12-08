@@ -7,78 +7,93 @@ export interface OtaInfo {
   runtimeVersion: string;
 }
 
+export interface OtaCheckResult {
+  status: 'updated' | 'up_to_date' | 'unsupported' | 'error';
+  updated: boolean;
+  title: string;
+  message: string;
+  versionLabel: string;
+}
+
 export function getOtaInfo(): OtaInfo {
   if (Platform.OS === 'web') {
-    return {
-      supported: false,
-      channel: 'web',
-      updateId: null,
-      runtimeVersion: '2.1.0',
-    };
+    return { supported: false, channel: 'web', updateId: null, runtimeVersion: '2.1.0' };
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const Updates = require('expo-updates');
     return {
-      supported: Boolean(Updates.isEnabled),
-      channel: Updates.channel || 'production',
-      updateId: Updates.updateId ? String(Updates.updateId).slice(0, 8) : null,
-      runtimeVersion: String(Updates.runtimeVersion || '2.1.0'),
+      supported: Boolean(Updates?.isEnabled),
+      channel: Updates?.channel || 'production',
+      updateId: Updates?.updateId ? String(Updates.updateId).slice(0, 8) : null,
+      runtimeVersion: Updates?.runtimeVersion || '2.1.0',
     };
   } catch {
-    return {
-      supported: false,
-      channel: 'production',
-      updateId: null,
-      runtimeVersion: '2.1.0',
-    };
+    return { supported: false, channel: 'standalone', updateId: null, runtimeVersion: '2.1.0' };
   }
 }
 
-export async function checkAndApplyOtaUpdate(isEl: boolean): Promise<{
-  status: 'updated' | 'up_to_date' | 'unsupported' | 'error';
-  title: string;
-  message: string;
-}> {
-  if (Platform.OS === 'web') {
+export async function checkAndApplyOtaUpdate(isEl = false): Promise<OtaCheckResult> {
+  const info = getOtaInfo();
+  const versionLabel = `v${info.runtimeVersion}${info.updateId ? ` · ${info.updateId}` : ''}`;
+
+  if (Platform.OS === 'web' || !info.supported) {
     return {
       status: 'unsupported',
+      updated: false,
       title: isEl ? 'Έκδοση Web' : 'Web App',
       message: isEl
         ? 'Η έκδοση Web ενημερώνεται αυτόματα με ανανέωση της σελίδας.'
         : 'The Web app updates automatically when you refresh.',
+      versionLabel,
     };
   }
+
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const Updates = require('expo-updates');
-    if (!Updates.isEnabled) {
-      return {
-        status: 'unsupported',
-        title: 'OTA Updates',
-        message: isEl ? 'Εκτελείται σε τοπική έκδοση.' : 'Running in local/dev build.',
-      };
-    }
     const check = await Updates.checkForUpdateAsync();
     if (!check.isAvailable) {
       return {
         status: 'up_to_date',
+        updated: false,
         title: isEl ? 'Ενημερωμένο' : 'Up to date',
-        message: isEl ? 'Έχετε την πιο πρόσφατη έκδοση (v2.1.0).' : 'You are on the latest version (v2.1.0).',
+        message: isEl
+          ? `Έχετε ήδη την τελευταία έκδοση (${versionLabel}).`
+          : `You already have the latest version (${versionLabel}).`,
+        versionLabel,
       };
     }
     await Updates.fetchUpdateAsync();
-    await Updates.reloadAsync();
     return {
       status: 'updated',
-      title: isEl ? 'Ενημερώθηκε!' : 'Updated!',
-      message: isEl ? 'Επανεκκίνηση με τη νέα έκδοση...' : 'Reloading with the latest update...',
+      updated: true,
+      title: isEl ? 'Διαθέσιμη ενημέρωση' : 'Update ready',
+      message: isEl
+        ? 'Η νέα έκδοση κατέβηκε. Πατήστε Ενημέρωση για επανεκκίνηση.'
+        : 'New update downloaded. Tap Update to restart.',
+      versionLabel,
     };
-  } catch (err: any) {
+  } catch {
     return {
       status: 'error',
-      title: isEl ? 'Σφάλμα' : 'Update check failed',
-      message: String(err?.message || 'Could not check for updates.'),
+      updated: false,
+      title: isEl ? 'Σφάλμα ελέγχου' : 'Check failed',
+      message: isEl
+        ? 'Δεν ήταν δυνατός ο έλεγχος ενημερώσεων.'
+        : 'Could not check for updates right now.',
+      versionLabel,
     };
+  }
+}
+
+export async function reloadForOtaUpdate(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Updates = require('expo-updates');
+    await Updates.reloadAsync();
+  } catch {
+    // ignore
   }
 }

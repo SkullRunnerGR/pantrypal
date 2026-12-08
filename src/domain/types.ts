@@ -215,9 +215,22 @@ export interface ReceiptRecord {
   parsedItemCount: number;
 }
 
+export type ProductCategory = FoodCategory;
+
+export interface CategoryPrior {
+  dailyRateG: number;
+  dailyRateMl: number;
+  dailyRateCount: number;
+  defaultShelfLifeDays: number;
+  defaultStorage: StorageLocation;
+  defaultAisle: string;
+  defaultKcalPer100: number;
+}
+
 export interface ParsedReceiptLine {
   id: string;
   rawLine: string;
+  barcode?: string | null;
   normalizedName: string;
   matchedProductId: string | null;
   matchedProductName: string | null;

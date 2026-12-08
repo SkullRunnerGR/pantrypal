@@ -1,197 +1,190 @@
 import { CATEGORY_PRIORS, findCatalogProductByBarcode } from '../domain/catalog';
-import { AppLanguage, BaseUnit, FoodCategory, Product } from '../domain/types';
+import { BaseUnit, FoodCategory, Product } from '../domain/types';
 import { PANTRYPAL_CLOUD_URL } from './cloudflareConfig';
 
 export interface BarcodeLookupResult {
   found: boolean;
-  source: 'local_catalog' | 'cloudflare_kv_edge' | 'cloudflare_workers_ai' | 'open_food_facts' | 'not_found';
+  source: 'local_catalog' | 'cloudflare_kv' | 'cloudflare_ai' | 'open_food_facts' | 'not_found';
   product?: Product;
   barcode: string;
   cached?: boolean;
 }
 
-function mapCategory(raw: string | string[] | undefined): FoodCategory {
-  const joined = Array.isArray(raw) ? raw.join(' ').toLowerCase() : String(raw || '').toLowerCase();
-  if (/milk|yogurt|dairy|cheese|egg|feta/.test(joined)) return 'dairy';
+export const DEMO_BARCODES = [
+  { barcode: '5201234500018', label: 'Δωδώνη Φέτα ΠΟΠ (400g) · 4,80 €' },
+  { barcode: '5201054001129', label: 'ΦΑΓΕ Total Γιαούρτι 2% (1kg) · 3,65 €' },
+  { barcode: '5201037500119', label: 'Όλυμπος Φρέσκο Γάλα (1L) · 1,65 €' },
+  { barcode: '5201189000142', label: 'Χρυσά Αυγά Ελευθέρας Βοσκής (6 τεμ) · 2,90 €' },
+  { barcode: '5201001001125', label: 'Άλτις Εξαιρετικό Παρθένο Ελαιόλαδο (1L) · 11,90 €' },
+  { barcode: '5201032000119', label: 'Μέλι Θυμαρίσιο Αττική (450g) · 7,40 €' },
+];
+
+function guessCategoryFromTags(tags: string[] = []): FoodCategory {
+  const joined = tags.join(' ').toLowerCase();
+  if (/milk|yogurt|dairy|cheese|egg|feta|graviera/.test(joined)) return 'dairy';
   if (/meat|poultry|fish|seafood|chicken|salmon|protein/.test(joined)) return 'protein';
   if (/fruit|vegetable|produce|salad|spinach|berry|tomato/.test(joined)) return 'produce';
   if (/bread|bakery|pastry|rusk/.test(joined)) return 'bakery';
-  if (/beverage|drink|coffee|tea|juice|oat-drink|water/.test(joined)) return 'beverages';
+  if (/beverage|drink|coffee|tea|juice|oat-drink/.test(joined)) return 'beverages';
   if (/frozen/.test(joined)) return 'frozen';
-  if (/snack|nut|chip|chocolate|sweet/.test(joined)) return 'snacks';
+  if (/snack|nut|chip|chocolate/.test(joined)) return 'snacks';
   if (/cereal|oat|rice|pasta|grain|lentil/.test(joined)) return 'grains';
   return 'pantry';
 }
 
-function parsePackageQty(quantityText: string | undefined, defaultUnit: BaseUnit): number {
-  if (!quantityText) return defaultUnit === 'count' ? 6 : 500;
-  const m = quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|l|oz|fl\s*oz|lb|ct)/i);
-  if (!m) return defaultUnit === 'count' ? 6 : 500;
-  const val = parseFloat(m[1]);
-  const unit = m[2].toLowerCase().replace(/\s+/g, '');
-  if (unit === 'kg' || unit === 'l') return Math.round(val * 1000);
-  if (unit === 'oz') return Math.round(val * 28.35);
-  if (unit === 'floz') return Math.round(val * 29.57);
-  if (unit === 'lb') return Math.round(val * 453.59);
-  return Math.round(val);
+function parsePackageQty(raw: string | undefined, unit: BaseUnit): number {
+  if (!raw) return unit === 'count' ? 6 : 500;
+  const m = raw.match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|l|oz|fl\s*oz|lb|ct)/i);
+  if (!m) return unit === 'count' ? 6 : 500;
+  const num = parseFloat(m[1]);
+  const u = m[2].toLowerCase().replace(/\s+/g, '');
+  if (u === 'kg' || u === 'l') return Math.round(1000 * num);
+  if (u === 'oz') return Math.round(28.35 * num);
+  if (u === 'floz') return Math.round(29.57 * num);
+  if (u === 'lb') return Math.round(453.59 * num);
+  return Math.round(num);
 }
 
-/**
- * Looks up a scanned EAN/UPC barcode:
- * 1. User's local product table (offline, 0ms)
- * 2. Built-in grocery catalog (offline, 0ms)
- * 3. Cloudflare Edge KV + Workers AI nutrition enrichment (fast edge cache)
- * 4. Direct Open Food Facts API v2 fallback
- */
+const ALLOWED_CATS = new Set<FoodCategory>([
+  'produce', 'dairy', 'protein', 'grains', 'bakery', 'beverages', 'frozen', 'snacks', 'pantry',
+]);
+
 export async function lookupBarcode(
   rawBarcode: string,
   localProducts: Product[],
-  lang: AppLanguage = 'el'
+  lang: 'el' | 'en' = 'el'
 ): Promise<BarcodeLookupResult> {
-  const barcode = rawBarcode.replace(/\D/g, '');
-  if (!barcode) {
-    return { found: false, source: 'not_found', barcode: rawBarcode };
+  const clean = rawBarcode.replace(/\D/g, '');
+  if (!clean) return { found: false, source: 'not_found', barcode: rawBarcode };
+
+  // 1. User's local pantry products
+  const localMatch = localProducts.find((p) => p.barcode && p.barcode.replace(/\D/g, '') === clean);
+  if (localMatch) {
+    return { found: true, source: 'local_catalog', product: localMatch, barcode: clean };
   }
 
-  // 1. Local products
-  const localHit = localProducts.find(
-    (p) => p.barcode && p.barcode.replace(/\D/g, '') === barcode
-  );
-  if (localHit) {
-    return { found: true, source: 'local_catalog', product: localHit, barcode };
+  // 2. Built-in Greek catalog
+  const catalogMatch = findCatalogProductByBarcode(clean);
+  if (catalogMatch) {
+    return { found: true, source: 'local_catalog', product: catalogMatch, barcode: clean };
   }
 
-  // 2. Built-in catalog
-  const catalogHit = findCatalogProductByBarcode(barcode);
-  if (catalogHit) {
-    return { found: true, source: 'local_catalog', product: catalogHit, barcode };
-  }
-
-  // 3. Cloudflare Edge KV + Workers AI lookup
+  // 3. Cloudflare Workers KV Edge Cache + Open Food Facts + Workers AI fallback
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
-    const cfRes = await fetch(
-      `${PANTRYPAL_CLOUD_URL}/api/barcode/${encodeURIComponent(barcode)}?lang=${lang}`,
-      { signal: controller.signal, headers: { Accept: 'application/json' } }
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const res = await fetch(
+      `${PANTRYPAL_CLOUD_URL}/api/barcode/${encodeURIComponent(clean)}?lang=${lang}`,
+      { method: 'GET', signal: controller.signal }
     );
     clearTimeout(timer);
-
-    if (cfRes.ok) {
-      const cfJson = await cfRes.json();
-      if (cfJson?.found && cfJson?.product) {
-        const p = cfJson.product;
-        const category = mapCategory(p.category);
-        const prior = CATEGORY_PRIORS[category];
-        const defaultUnit: BaseUnit =
-          p.unit === 'ml' || p.unit === 'count' || p.unit === 'g'
-            ? p.unit
-            : category === 'beverages'
-              ? 'ml'
-              : 'g';
-        const pkgQty = Math.max(1, Math.round(Number(p.packageSize) || 400));
-        const servingSize = Math.max(15, Math.round(pkgQty / 4));
-        const product: Product = {
-          id: `prod_cf_${barcode}`,
-          barcode,
-          name: String(lang === 'el' ? p.nameEl || p.name : p.nameEn || p.name).trim(),
-          brand: p.brand || null,
-          category,
-          defaultUnit,
-          defaultPackageQty: pkgQty,
-          servingSize,
-          servingLabel: `1 serving (${servingSize} ${defaultUnit})`,
-          kcalPer100: Math.round(Number(p.kcalPer100 ?? prior.defaultKcalPer100)),
-          proteinPer100: Math.round(Number(p.proteinPer100 ?? 4) * 10) / 10,
-          carbsPer100: Math.round(Number(p.carbsPer100 ?? 12) * 10) / 10,
-          fatPer100: Math.round(Number(p.fatPer100 ?? 3) * 10) / 10,
-          fiberPer100: Math.round(Number(p.fiberPer100 ?? 1.5) * 10) / 10,
-          defaultShelfLifeDays: Math.max(1, Number(p.shelfLifeDays) || prior.defaultShelfLifeDays),
-          storageLocation:
-            p.storageLocation === 'fridge' || p.storageLocation === 'freezer' || p.storageLocation === 'pantry'
-              ? p.storageLocation
-              : prior.defaultStorage,
-          avgUnitPrice: 3.9,
-          aisle: prior.defaultAisle,
-          isStaple: false,
-          updatedAt: new Date().toISOString(),
-        };
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.found && data?.product?.name) {
+        const p = data.product;
+        const cat: FoodCategory = ALLOWED_CATS.has(p.category) ? p.category : 'pantry';
+        const prior = CATEGORY_PRIORS[cat];
+        const unit: BaseUnit = p.defaultUnit === 'ml' || p.defaultUnit === 'count' ? p.defaultUnit : 'g';
+        const pkgQty = Number(p.defaultPackageQty) > 0 ? Math.round(Number(p.defaultPackageQty)) : 500;
+        const servingSize = Math.min(pkgQty, Math.max(1, Number(p.servingSize) || Math.round(pkgQty / 6)));
         return {
           found: true,
-          source:
-            cfJson.source === 'openfoodfacts_plus_workers_ai'
-              ? 'cloudflare_workers_ai'
-              : 'cloudflare_kv_edge',
-          product,
-          barcode,
-          cached: Boolean(cfJson.cached),
+          source: data.source === 'cloudflare_ai' ? 'cloudflare_ai' : 'cloudflare_kv',
+          cached: Boolean(data.cached),
+          barcode: clean,
+          product: {
+            id: `prod_cf_${clean}`,
+            barcode: clean,
+            name: String(p.name).trim(),
+            brand: p.brand ? String(p.brand).trim() : null,
+            category: cat,
+            defaultUnit: unit,
+            defaultPackageQty: pkgQty,
+            servingSize,
+            servingLabel: `1 μερίδα (${servingSize} ${unit})`,
+            kcalPer100: Math.round(Number(p.kcalPer100 ?? prior.defaultKcalPer100)),
+            proteinPer100: Math.round(10 * Number(p.proteinPer100 ?? 4)) / 10,
+            carbsPer100: Math.round(10 * Number(p.carbsPer100 ?? 12)) / 10,
+            fatPer100: Math.round(10 * Number(p.fatPer100 ?? 3)) / 10,
+            fiberPer100: Math.round(10 * Number(p.fiberPer100 ?? 1.5)) / 10,
+            defaultShelfLifeDays: Number(p.defaultShelfLifeDays) || prior.defaultShelfLifeDays,
+            storageLocation: prior.defaultStorage,
+            avgUnitPrice: Number(p.avgUnitPrice) || 2.8,
+            aisle: prior.defaultAisle,
+            isStaple: false,
+            updatedAt: new Date().toISOString(),
+          },
         };
       }
     }
   } catch {
-    // Fall through to direct Open Food Facts API
+    // fallback directly to Open Food Facts
   }
 
-  // 4. Direct Open Food Facts API v2 fallback
+  // 4. Direct Open Food Facts fallback
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(
-      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json?fields=product_name,brands,categories_tags,quantity,serving_quantity,nutriments`,
+      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json?fields=product_name,product_name_el,brands,categories_tags,quantity,product_quantity,product_quantity_unit,serving_quantity,nutriments`,
       {
         signal: controller.signal,
-        headers: { 'User-Agent': 'PantryPal/2.1 (iOS/Android/Web)' },
+        headers: { 'User-Agent': 'PantryPal/2.1 (Android/Web)' },
       }
     );
     clearTimeout(timer);
+    if (!res.ok) return { found: false, source: 'not_found', barcode: clean };
+    const data = await res.json();
+    const name = data.product?.product_name_el || data.product?.product_name;
+    if (data.status !== 1 || !name) return { found: false, source: 'not_found', barcode: clean };
 
-    if (!res.ok) return { found: false, source: 'not_found', barcode };
-    const json = await res.json();
-    if (json.status !== 1 || !json.product?.product_name) {
-      return { found: false, source: 'not_found', barcode };
-    }
-
-    const p = json.product;
-    const category = mapCategory(p.categories_tags);
-    const prior = CATEGORY_PRIORS[category];
-    const defaultUnit: BaseUnit = category === 'beverages' ? 'ml' : 'g';
+    const p = data.product;
+    const cat = guessCategoryFromTags(p.categories_tags);
+    const prior = CATEGORY_PRIORS[cat];
+    const unitHint = String(p.product_quantity_unit || p.quantity || '').toLowerCase();
+    const unit: BaseUnit = unitHint.includes('ml') || unitHint.includes('l') || cat === 'beverages' ? 'ml' : 'g';
     const nut = p.nutriments ?? {};
-    const pkgQty = parsePackageQty(p.quantity, defaultUnit);
-    const servingSize = Math.max(15, Number(p.serving_quantity) || Math.round(pkgQty / 5));
+    const parsedQty = parsePackageQty(p.quantity, unit);
+    const numericQty = Number(p.product_quantity);
+    const pkgQty =
+      p.quantity && /\d/.test(String(p.quantity))
+        ? parsedQty
+        : Number.isFinite(numericQty) && numericQty > 0
+          ? Math.round(numericQty)
+          : parsedQty;
+    const servingSize = Math.min(
+      pkgQty,
+      Math.max(1, Number(p.serving_quantity) || Math.max(1, Math.round(pkgQty / 6)))
+    );
 
-    const product: Product = {
-      id: `prod_off_${barcode}`,
-      barcode,
-      name: String(p.product_name).trim(),
-      brand: p.brands ? String(p.brands).split(',')[0].trim() : null,
-      category,
-      defaultUnit,
-      defaultPackageQty: pkgQty,
-      servingSize,
-      servingLabel: `1 serving (${servingSize} ${defaultUnit})`,
-      kcalPer100: Math.round(Number(nut['energy-kcal_100g'] ?? prior.defaultKcalPer100)),
-      proteinPer100: Math.round(Number(nut.proteins_100g ?? 4) * 10) / 10,
-      carbsPer100: Math.round(Number(nut.carbohydrates_100g ?? 12) * 10) / 10,
-      fatPer100: Math.round(Number(nut.fat_100g ?? 3) * 10) / 10,
-      fiberPer100: Math.round(Number(nut.fiber_100g ?? 1.5) * 10) / 10,
-      defaultShelfLifeDays: prior.defaultShelfLifeDays,
-      storageLocation: prior.defaultStorage,
-      avgUnitPrice: 4.5,
-      aisle: prior.defaultAisle,
-      isStaple: false,
-      updatedAt: new Date().toISOString(),
+    return {
+      found: true,
+      source: 'open_food_facts',
+      barcode: clean,
+      product: {
+        id: `prod_off_${clean}`,
+        barcode: clean,
+        name: String(name).trim(),
+        brand: p.brands ? String(p.brands).split(',')[0].trim() : null,
+        category: cat,
+        defaultUnit: unit,
+        defaultPackageQty: pkgQty,
+        servingSize,
+        servingLabel: `1 μερίδα (${servingSize} ${unit})`,
+        kcalPer100: Math.round(Number(nut['energy-kcal_100g'] ?? prior.defaultKcalPer100)),
+        proteinPer100: Math.round(10 * Number(nut.proteins_100g ?? 4)) / 10,
+        carbsPer100: Math.round(10 * Number(nut.carbohydrates_100g ?? 12)) / 10,
+        fatPer100: Math.round(10 * Number(nut.fat_100g ?? 3)) / 10,
+        fiberPer100: Math.round(10 * Number(nut.fiber_100g ?? 1.5)) / 10,
+        defaultShelfLifeDays: prior.defaultShelfLifeDays,
+        storageLocation: prior.defaultStorage,
+        avgUnitPrice: 2.8,
+        aisle: prior.defaultAisle,
+        isStaple: false,
+        updatedAt: new Date().toISOString(),
+      },
     };
-
-    return { found: true, source: 'open_food_facts', product, barcode };
   } catch {
-    return { found: false, source: 'not_found', barcode };
+    return { found: false, source: 'not_found', barcode: clean };
   }
 }
-
-export const DEMO_BARCODES = [
-  { barcode: '3017620422003', label: 'Ferrero Nutella (Cloudflare KV Edge)' },
-  { barcode: '0894700010045', label: 'FAGE Total Greek Yogurt 2%' },
-  { barcode: '0041900076641', label: 'Organic Whole Milk' },
-  { barcode: '0815652000014', label: 'Free-Range Large Eggs (12 ct)' },
-  { barcode: '0190646630082', label: 'Barista Oat Milk' },
-];

@@ -28,41 +28,45 @@ export default function RootLayout() {
     colors: {
       ...DefaultTheme.colors,
       background: 'transparent',
-      card: palette.surfaceElevated,
+      card: 'rgba(255, 255, 255, 0.82)',
       text: palette.text,
-      border: palette.border,
+      border: 'rgba(255, 255, 255, 0.85)',
       primary: palette.primary,
     },
   };
 
   return (
     <PantryProvider>
-      <LiquidBackground>
-        <ThemeProvider value={navTheme}>
-          <StatusBar style="dark" />
+      <ThemeProvider value={navTheme}>
+        <StatusBar style="dark" />
+        <LiquidBackground>
           <Stack screenOptions={{ contentStyle: { backgroundColor: 'transparent' } }}>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen
               name="product/[id]"
               options={{
-                presentation: 'modal',
-                title: 'Forecast & Batches',
-                headerStyle: { backgroundColor: '#FFFFFF' },
+                title: 'Item',
+                animation: 'slide_from_right',
+                contentStyle: { backgroundColor: '#EAF8FF' },
+                headerStyle: { backgroundColor: '#F3FBFF' },
                 headerTintColor: palette.text,
+                headerShadowVisible: false,
               }}
             />
             <Stack.Screen
               name="settings"
               options={{
-                presentation: 'modal',
-                title: 'PantryPal Settings',
-                headerStyle: { backgroundColor: '#FFFFFF' },
+                title: 'Settings',
+                animation: 'slide_from_right',
+                contentStyle: { backgroundColor: '#EAF8FF' },
+                headerStyle: { backgroundColor: '#F3FBFF' },
                 headerTintColor: palette.text,
+                headerShadowVisible: false,
               }}
             />
           </Stack>
-        </ThemeProvider>
-      </LiquidBackground>
+        </LiquidBackground>
+      </ThemeProvider>
     </PantryProvider>
   );
 }

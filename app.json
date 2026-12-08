@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "pantrypal.app",
-      "versionCode": 6,
+      "versionCode": 7,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.POST_NOTIFICATIONS",

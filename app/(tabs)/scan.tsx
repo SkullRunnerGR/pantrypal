@@ -2,372 +2,413 @@ import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-
 import { AiFoodPhotoScanner } from '@/src/components/AiFoodPhotoScanner';
-import { Badge } from '@/src/components/Badge';
-import { CATEGORY_PRIORS, DEFAULT_PRODUCTS } from '@/src/domain/catalog';
+import { GlassCard } from '@/src/components/GlassCard';
 import {
-  BaseUnit,
-  FoodCategory,
-  ParsedReceipt,
-  Product,
-  StorageLocation,
-} from '@/src/domain/types';
-import { addDays } from '@/src/ml/depletionForecaster';
-import { formatQuantity } from '@/src/ml/nutritionCalculator';
+  GreekQrReceiptWebViewModal,
+  isNativeWebViewAvailable,
+} from '@/src/components/GreekQrReceiptWebViewModal';
+import { KeyboardAwareContainer } from '@/src/components/KeyboardAwareContainer';
+import { WebCameraCaptureModal } from '@/src/components/WebCameraCaptureModal';
+import { CATEGORY_PRIORS, DEFAULT_PRODUCTS } from '@/src/domain/catalog';
+import { BaseUnit, FoodCategory, ParsedReceipt, Product, StorageLocation } from '@/src/domain/types';
+import { formatEur, localizeCategory, localizeProductName } from '@/src/i18n/localization';
 import { DEMO_BARCODES, lookupBarcode } from '@/src/services/barcodeService';
+import { extractSyncCodeFromInput } from '@/src/services/cloudSyncService';
+import { addDays } from '@/src/ml/depletionForecaster';
+import {
+  fetchAndParseGreekQrReceipt,
+  GreekQrReceiptResult,
+} from '@/src/services/greekQrReceiptService';
+import { formatQuantity } from '@/src/ml/nutritionCalculator';
 import {
   extractReceiptFromImage,
-  getActiveOcrEngineLabel,
-  parseManualReceiptText,
+  parseAndEnrichManualReceiptText,
   SAMPLE_RECEIPTS,
 } from '@/src/services/ocrService';
 import { usePantry } from '@/src/store/PantryContext';
 import { Radii, Spacing } from '@/src/theme/tokens';
+import { useResponsiveLayout } from '@/src/theme/useResponsiveLayout';
 import { useTheme } from '@/src/theme/useTheme';
 
-type ScanTab = 'barcode' | 'receipt' | 'ai_photo' | 'manual';
+type ScanMode = 'barcode' | 'receipt' | 'ai_food' | 'manual';
 
 export default function ScanScreen() {
   const { palette } = useTheme();
-  const { products, addInventoryBatch, importParsedReceipt, language } = usePantry();
+  const { isDesktop } = useResponsiveLayout();
+  const { products, addInventoryBatch, importParsedReceipt, enableCloudSync, language } = usePantry();
+  const isEl = language === 'el';
 
-  const referenceCatalog = React.useMemo(() => {
-    const existingIds = new Set(products.map((p) => p.id));
-    return [...products, ...DEFAULT_PRODUCTS.filter((p) => !existingIds.has(p.id))];
+  const fullCatalog = useMemo(() => {
+    const ids = new Set(products.map((p) => p.id));
+    return [...products, ...DEFAULT_PRODUCTS.filter((p) => !ids.has(p.id))];
   }, [products]);
 
-  const [mode, setMode] = useState<ScanTab>('barcode');
-  const [permission, requestPermission] = useCameraPermissions();
-  const [cameraActive, setCameraActive] = useState(false);
-
-  // Barcode state
+  const [mode, setMode] = useState<ScanMode>('barcode');
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const [barcodeCamOpen, setBarcodeCamOpen] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [barcodeBusy, setBarcodeBusy] = useState(false);
-  const [scannedProduct, setScannedProduct] = useState<Product | null>(null);
-  const [scanSource, setScanSource] = useState<string | null>(null);
-  const [scanQty, setScanQty] = useState('');
-  const [scanShelfDays, setScanShelfDays] = useState('');
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [foundProduct, setFoundProduct] = useState<Product | null>(null);
+  const [qtyInput, setQtyInput] = useState('');
+  const [daysInput, setDaysInput] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
 
-  // Receipt OCR state (starts blank)
+  const [rapidFire, setRapidFire] = useState(false);
+  const [rapidCount, setRapidCount] = useState(0);
+  const [rapidLast, setRapidLast] = useState<string | null>(null);
+  const lastScanRef = useRef({ code: '', at: 0 });
+
   const [receiptText, setReceiptText] = useState('');
   const [parsedReceipt, setParsedReceipt] = useState<ParsedReceipt | null>(null);
-  const [ocrBusy, setOcrBusy] = useState(false);
-  const [ocrEngineUsed, setOcrEngineUsed] = useState<string>(getActiveOcrEngineLabel());
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [qrCamOpen, setQrCamOpen] = useState(false);
+  const [qrNotice, setQrNotice] = useState<GreekQrReceiptResult | null>(null);
+  const [webViewUrl, setWebViewUrl] = useState<string | null>(null);
+  const [webViewProvider, setWebViewProvider] = useState<string | undefined>(undefined);
+  const [webCamOpen, setWebCamOpen] = useState(false);
 
-  // Manual quick add state
   const [manualName, setManualName] = useState('');
-  const [manualCategory, setManualCategory] = useState<FoodCategory>('produce');
+  const [manualCat, setManualCat] = useState<FoodCategory>('produce');
   const [manualQty, setManualQty] = useState('500');
   const [manualUnit, setManualUnit] = useState<BaseUnit>('g');
   const [manualKcal, setManualKcal] = useState('120');
-  const [manualShelfDays, setManualShelfDays] = useState('7');
-  const [manualStorage, setManualStorage] = useState<StorageLocation>('fridge');
+  const [manualDays, setManualDays] = useState('7');
+  const [manualZone, setManualZone] = useState<StorageLocation>('fridge');
 
-  const showBanner = (msg: string) => {
-    setStatusBanner(msg);
-    setTimeout(() => setStatusBanner(null), 4000);
+  const notify = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
   };
 
-  const handleBarcodeLookup = async (code: string) => {
-    const trimmed = code.trim();
-    if (!trimmed) return;
+  const handleBarcodeLookup = async (raw: string) => {
+    const code = raw.trim();
+    if (!code) return;
     setBarcodeBusy(true);
-    setCameraActive(false);
-    const res = await lookupBarcode(trimmed, products, language);
+    setBarcodeCamOpen(false);
+    const res = await lookupBarcode(code, products, language);
     setBarcodeBusy(false);
-
     if (res.found && res.product) {
-      setScannedProduct(res.product);
-      setScanSource(
-        res.source === 'cloudflare_workers_ai'
-          ? 'Cloudflare KV + Workers AI'
-          : res.source === 'cloudflare_kv_edge'
-            ? res.cached
-              ? 'Cloudflare KV Edge (Cached)'
-              : 'Cloudflare Edge Lookup'
-            : res.source === 'open_food_facts'
-              ? 'Open Food Facts API'
-              : 'Local Nutrition Catalog'
-      );
-      setScanQty(String(res.product.defaultPackageQty));
-      setScanShelfDays(String(res.product.defaultShelfLifeDays));
-      if (Platform.OS !== 'web') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
+      setFoundProduct(res.product);
+      setQtyInput(String(res.product.defaultPackageQty));
+      setDaysInput(String(res.product.defaultShelfLifeDays));
     } else {
-      setScannedProduct(null);
-      showBanner(`No product found for barcode ${trimmed}. Try Manual Add.`);
+      setFoundProduct(null);
+      notify(isEl ? `Δεν βρέθηκε: ${code}` : `Not found: ${code}`);
     }
   };
 
-  const handleSaveScannedProduct = async () => {
-    if (!scannedProduct) return;
-    const qty = Math.max(1, parseFloat(scanQty) || scannedProduct.defaultPackageQty);
-    const shelfDays = Math.max(1, parseInt(scanShelfDays, 10) || scannedProduct.defaultShelfLifeDays);
-    await addInventoryBatch({
-      product: scannedProduct,
-      quantity: qty,
-      expiresAt: addDays(new Date(), shelfDays).toISOString(),
-    });
-    showBanner(`Added ${scannedProduct.name} (${formatQuantity(qty, scannedProduct.defaultUnit)}) to Pantry`);
-    setScannedProduct(null);
-    setBarcodeInput('');
+  const handleRapidScan = async (raw: string) => {
+    const code = raw.trim();
+    if (!code) return;
+    const now = Date.now();
+    if (lastScanRef.current.code === code && now - lastScanRef.current.at < 1800) return;
+    lastScanRef.current = { code, at: now };
+    setBarcodeBusy(true);
+    try {
+      const res = await lookupBarcode(code, products, language);
+      if (res.found && res.product) {
+        await addInventoryBatch({
+          product: res.product,
+          quantity: res.product.defaultPackageQty,
+          expiresAt: addDays(new Date(), res.product.defaultShelfLifeDays).toISOString(),
+        });
+        if (Platform.OS !== 'web') {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        }
+        const loc = localizeProductName(res.product, language);
+        setRapidCount((c) => c + 1);
+        setRapidLast(`+1 ${loc}`);
+        notify(`⚡ +1 ${loc}`);
+      } else {
+        setRapidLast(isEl ? `Άγνωστο: ${code}` : `Unknown: ${code}`);
+      }
+    } finally {
+      setBarcodeBusy(false);
+    }
   };
 
-  const processReceiptAsset = async (uri: string, base64?: string | null) => {
-    setOcrBusy(true);
+  const runReceiptImage = async (uri: string, base64?: string | null) => {
+    setReceiptBusy(true);
+    setQrNotice(null);
     try {
-      const ocr = await extractReceiptFromImage(uri, referenceCatalog, {
-        base64,
-        lang: language,
-      });
-      setReceiptText(ocr.rawText);
-      setParsedReceipt(ocr.parsed);
-      setOcrEngineUsed(ocr.engineLabel);
-      if (Platform.OS !== 'web') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
-      showBanner(
-        ocr.parsed.lines.length > 0
-          ? `${ocr.engineLabel}: Extracted ${ocr.parsed.lines.length} line items!`
-          : `${ocr.engineLabel} read the text, but found 0 priced items — edit text below to parse.`
+      const res = await extractReceiptFromImage(uri, fullCatalog, { base64, lang: language });
+      setReceiptText(res.rawText);
+      setParsedReceipt(res.parsed);
+      const label = res.engine === 'vlm_receipt_ocr' ? 'Vision AI' : res.engineLabel;
+      notify(
+        isEl
+          ? `Βρέθηκαν ${res.parsed.lines.length} προϊόντα (${label})`
+          : `Found ${res.parsed.lines.length} items (${label})`
       );
     } catch (err: any) {
-      showBanner(err?.message || 'OCR failed on this image. Try retaking with clearer lighting.');
+      notify(err?.message || (isEl ? 'Σφάλμα ανάγνωσης.' : 'Could not read receipt.'));
     } finally {
-      setOcrBusy(false);
+      setReceiptBusy(false);
     }
   };
 
-  const handleCaptureReceiptPhoto = async () => {
-    if (Platform.OS === 'web') {
-      return handlePickReceiptPhoto();
-    }
-    const camPerm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!camPerm.granted) {
-      showBanner('Camera permission is required to photograph receipts.');
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      quality: 0.78,
-      base64: true,
-    });
-    if (!result.canceled && result.assets[0]?.uri) {
-      await processReceiptAsset(result.assets[0].uri, result.assets[0].base64);
-    }
-  };
-
-  const handlePickReceiptPhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.78,
-      base64: true,
-    });
-    if (!result.canceled && result.assets[0]?.uri) {
-      await processReceiptAsset(result.assets[0].uri, result.assets[0].base64);
-    }
-  };
-
-  const handleParseReceiptText = (textOverride?: string) => {
-    const src = textOverride ?? receiptText;
-    if (!src.trim()) {
-      showBanner('Take a receipt photo or paste receipt text first.');
-      return;
-    }
-    const parsed = parseManualReceiptText(src, referenceCatalog);
-    setParsedReceipt(parsed);
-  };
-
-  const toggleReceiptLine = (lineId: string) => {
-    if (!parsedReceipt) return;
-    setParsedReceipt({
-      ...parsedReceipt,
-      lines: parsedReceipt.lines.map((l) =>
-        l.id === lineId ? { ...l, selected: !l.selected } : l
-      ),
-    });
-  };
-
-  const handleImportReceipt = async () => {
-    if (!parsedReceipt) return;
-    const count = await importParsedReceipt(parsedReceipt, receiptText);
-    if (Platform.OS !== 'web') {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    }
-    showBanner(`Imported ${count} items from ${parsedReceipt.merchantName} into Pantry!`);
-    setParsedReceipt(null);
-  };
-
-  const handleManualAdd = async () => {
-    if (!manualName.trim()) {
-      showBanner('Please enter an item name.');
-      return;
-    }
-    const prior = CATEGORY_PRIORS[manualCategory];
-    const qty = Math.max(1, parseFloat(manualQty) || 1);
-    const shelfDays = Math.max(1, parseInt(manualShelfDays, 10) || prior.defaultShelfLifeDays);
-    const kcal = Math.max(0, parseFloat(manualKcal) || prior.defaultKcalPer100);
-
-    const newProduct: Product = {
-      id: `prod_custom_${Date.now()}`,
-      barcode: null,
-      name: manualName.trim(),
-      brand: 'Custom Entry',
-      category: manualCategory,
-      defaultUnit: manualUnit,
-      defaultPackageQty: qty,
-      servingSize: manualUnit === 'count' ? 1 : Math.round(qty / 4),
-      servingLabel: manualUnit === 'count' ? '1 unit' : `1 serving`,
-      kcalPer100: kcal,
-      proteinPer100: 8,
-      carbsPer100: 15,
-      fatPer100: 4,
-      fiberPer100: 2,
-      defaultShelfLifeDays: shelfDays,
-      storageLocation: manualStorage,
-      avgUnitPrice: 4.99,
-      aisle: prior.defaultAisle,
-      isStaple: false,
-      updatedAt: new Date().toISOString(),
-    };
-
-    await addInventoryBatch({
-      product: newProduct,
-      quantity: qty,
-      storageLocation: manualStorage,
-      expiresAt: addDays(new Date(), shelfDays).toISOString(),
-    });
-    showBanner(`Added ${newProduct.name} to your ${manualStorage}.`);
-    setManualName('');
-  };
-
-  const openNativeCamera = async () => {
-    if (Platform.OS === 'web') {
-      showBanner('Live camera barcode scanning runs on iOS/Android. Use demo barcodes below on Web.');
-      return;
-    }
-    if (!permission?.granted) {
-      const res = await requestPermission();
-      if (!res.granted) {
-        showBanner('Camera permission is needed to scan barcodes.');
-        return;
+  const handleQrReceipt = async (raw: string) => {
+    const val = raw.trim();
+    if (!val || receiptBusy) return;
+    setQrCamOpen(false);
+    setBarcodeCamOpen(false);
+    setReceiptBusy(true);
+    setQrNotice(null);
+    setReceiptText(val);
+    try {
+      const res = await fetchAndParseGreekQrReceipt(val, fullCatalog, language);
+      if (res.status === 'parsed' && res.parsed) {
+        setReceiptText(res.rawText || val);
+        setParsedReceipt(res.parsed);
+        notify(isEl ? res.messageEl : res.messageEn);
+      } else {
+        setParsedReceipt(null);
+        setQrNotice(res);
+        if (res.sourceUrl && /^https?:\/\//i.test(res.sourceUrl) && isNativeWebViewAvailable()) {
+          setWebViewProvider(res.providerLabel);
+          setWebViewUrl(res.sourceUrl);
+        } else {
+          notify(isEl ? res.messageEl : res.messageEn);
+        }
       }
+    } catch {
+      notify(isEl ? 'Αποτυχία ανάγνωσης QR απόδειξης.' : 'Could not read receipt QR.');
+    } finally {
+      setReceiptBusy(false);
     }
-    setCameraActive(true);
+  };
+
+  const handleReceiptCamera = async () => {
+    if (Platform.OS === 'web') {
+      setWebCamOpen(true);
+      return;
+    }
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      notify(isEl ? 'Απαιτείται άδεια κάμερας.' : 'Camera permission required.');
+      return;
+    }
+    const res = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      quality: 0.65,
+      base64: true,
+    });
+    if (!res.canceled && res.assets[0]?.uri) {
+      await runReceiptImage(res.assets[0].uri, res.assets[0].base64);
+    }
+  };
+
+  const handleReceiptGallery = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.55,
+      base64: true,
+    });
+    if (!res.canceled && res.assets[0]?.uri) {
+      await runReceiptImage(res.assets[0].uri, res.assets[0].base64);
+    }
+  };
+
+  const handleParseText = async (overrideText?: string) => {
+    const text = (overrideText ?? receiptText).trim();
+    if (!text) return;
+    if (/^https?:\/\/\S+$/i.test(text)) {
+      await handleQrReceipt(text);
+      return;
+    }
+    setQrNotice(null);
+    setReceiptBusy(true);
+    try {
+      const parsed = await parseAndEnrichManualReceiptText(text, fullCatalog);
+      setParsedReceipt(parsed);
+    } finally {
+      setReceiptBusy(false);
+    }
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View>
-          <Text style={[styles.title, { color: palette.text }]}>Scan & Restock</Text>
-          <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
-            Ingest groceries via barcode, receipt OCR, or manual entry
-          </Text>
-        </View>
+    <View style={styles.safe}>
+      <KeyboardAwareContainer
+        style={{ backgroundColor: 'transparent' }}
+        contentContainerStyle={[
+          styles.scroll,
+          isDesktop && {
+            maxWidth: 920,
+            width: '100%',
+            alignSelf: 'center',
+            paddingHorizontal: 28,
+            paddingTop: 26,
+            gap: 18,
+          },
+        ]}
+      >
+        <Text style={[styles.title, { color: palette.text }]}>{isEl ? 'Σάρωση' : 'Scan'}</Text>
 
-        {statusBanner && (
-          <View style={[styles.toast, { backgroundColor: palette.primarySoft, borderColor: palette.primary }]}>
+        {toast && (
+          <GlassCard variant="soft" contentStyle={styles.toastRow}>
             <Ionicons name="checkmark-circle" size={18} color={palette.primary} />
-            <Text style={[styles.toastText, { color: palette.primary }]}>{statusBanner}</Text>
-          </View>
+            <Text style={[styles.toastText, { color: palette.primary }]}>{toast}</Text>
+          </GlassCard>
         )}
 
-        {/* Mode Switcher */}
-        <View style={[styles.segmentBar, { backgroundColor: palette.surfaceMuted }]}>
+        <GlassCard noPadding style={styles.segmentShell} contentStyle={styles.segmentBar}>
           {(
             [
               { key: 'barcode', label: 'Barcode', icon: 'barcode-outline' },
-              { key: 'receipt', label: 'Receipt', icon: 'receipt-outline' },
-              { key: 'ai_photo', label: 'AI Photo', icon: 'sparkles-outline' },
-              { key: 'manual', label: 'Add', icon: 'create-outline' },
+              { key: 'receipt', label: isEl ? 'Απόδειξη' : 'Receipt', icon: 'receipt-outline' },
+              { key: 'ai_food', label: isEl ? 'AI Φωτό' : 'AI Photo', icon: 'sparkles-outline' },
+              { key: 'manual', label: isEl ? 'Νέο' : 'Manual', icon: 'add-circle-outline' },
             ] as const
-          ).map((tab) => {
-            const active = mode === tab.key;
+          ).map((seg) => {
+            const active = mode === seg.key;
             return (
               <Pressable
-                key={tab.key}
-                onPress={() => setMode(tab.key)}
-                style={[
-                  styles.segmentBtn,
-                  active && { backgroundColor: palette.surface },
-                ]}>
+                key={seg.key}
+                onPress={() => setMode(seg.key)}
+                style={[styles.segmentBtn, active && { backgroundColor: palette.primary }]}
+              >
                 <Ionicons
-                  name={tab.icon}
+                  name={seg.icon}
                   size={15}
-                  color={active ? palette.primary : palette.textMuted}
+                  color={active ? '#FFFFFF' : palette.textSecondary}
                 />
                 <Text
                   style={[
                     styles.segmentLabel,
-                    { color: active ? palette.text : palette.textMuted },
-                  ]}>
-                  {tab.label}
+                    { color: active ? '#FFFFFF' : palette.textSecondary },
+                  ]}
+                >
+                  {seg.label}
                 </Text>
               </Pressable>
             );
           })}
-        </View>
+        </GlassCard>
 
-        {/* MODE 0: CLOUDFLARE WORKERS AI FOOD PHOTO */}
-        {mode === 'ai_photo' && (
-          <AiFoodPhotoScanner
-            onMealLogged={(title, kcal) => showBanner(`Logged ${title} (+${kcal} kcal)`)}
-          />
-        )}
+        {mode === 'ai_food' && <AiFoodPhotoScanner />}
 
-        {/* MODE 1: BARCODE SCANNER */}
         {mode === 'barcode' && (
           <View style={{ gap: 14 }}>
-            <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-              {cameraActive && Platform.OS !== 'web' ? (
+            <GlassCard>
+              {barcodeCamOpen ? (
                 <View style={styles.cameraBox}>
                   <CameraView
                     style={StyleSheet.absoluteFill}
                     barcodeScannerSettings={{
-                      barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'],
+                      barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'qr'],
                     }}
-                    onBarcodeScanned={({ data }) => {
-                      if (!barcodeBusy && data) {
+                    onBarcodeScanned={({ data, type }) => {
+                      if (barcodeBusy || !data) return;
+                      if (type === 'qr' || /[?&]sync=/i.test(data)) {
+                        const code = extractSyncCodeFromInput(data);
+                        if (code) {
+                          setBarcodeCamOpen(false);
+                          enableCloudSync(code)
+                            .then((c) => notify(isEl ? `Cloud Sync: ${c}` : `Synced: ${c}`))
+                            .catch(() => {});
+                          return;
+                        }
+                      }
+                      if (rapidFire) {
+                        handleRapidScan(data);
+                      } else {
                         setBarcodeInput(data);
                         handleBarcodeLookup(data);
                       }
                     }}
                   />
                   <View style={styles.reticle} />
-                  <Pressable
-                    onPress={() => setCameraActive(false)}
-                    style={styles.closeCamBtn}>
+                  {rapidFire && (
+                    <View style={styles.rapidBanner}>
+                      <Text style={{ color: '#38BDF8', fontWeight: '800', fontSize: 12 }}>
+                        ⚡ {isEl ? `Συνεχές (+${rapidCount})` : `Rapid-Fire (+${rapidCount})`}
+                      </Text>
+                      {rapidLast ? (
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 11.5, maxWidth: 165 }}
+                        >
+                          {rapidLast}
+                        </Text>
+                      ) : null}
+                    </View>
+                  )}
+                  <Pressable onPress={() => setBarcodeCamOpen(false)} style={styles.closeCamBtn}>
                     <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
-                      Close Camera
+                      {isEl ? 'Κλείσιμο' : 'Close'}
                     </Text>
                   </Pressable>
                 </View>
               ) : (
                 <Pressable
-                  onPress={openNativeCamera}
-                  style={[styles.cameraPrompt, { backgroundColor: palette.primarySoft }]}>
-                  <Ionicons name="camera" size={30} color={palette.primary} />
+                  onPress={async () => {
+                    try {
+                      if (!camPerm?.granted) {
+                        const res = await requestCamPerm();
+                        if (!res.granted) {
+                          notify(isEl ? 'Απαιτείται άδεια κάμερας.' : 'Camera permission required.');
+                          return;
+                        }
+                      }
+                      setBarcodeCamOpen(true);
+                    } catch {
+                      notify(isEl ? 'Η κάμερα δεν είναι διαθέσιμη.' : 'Camera unavailable.');
+                    }
+                  }}
+                  style={[styles.cameraPrompt, { backgroundColor: palette.primarySoft }]}
+                >
+                  <Ionicons name="camera" size={28} color={palette.primary} />
                   <Text style={[styles.cameraPromptTitle, { color: palette.primary }]}>
-                    Open Native Barcode Camera
+                    {isEl ? 'Κάμερα Barcode' : 'Scan Barcode'}
                   </Text>
-                  <Text style={[styles.cameraPromptSub, { color: palette.textSecondary }]}>
-                    Supports EAN-13, UPC-A + Open Food Facts nutrition lookup
+                </Pressable>
+              )}
+
+              {Platform.OS !== 'web' && (
+                <Pressable
+                  onPress={() => {
+                    setRapidFire((v) => !v);
+                    setRapidCount(0);
+                    setRapidLast(null);
+                  }}
+                  style={[
+                    styles.secondaryBtn,
+                    rapidFire && {
+                      backgroundColor: palette.primarySoft,
+                      borderColor: palette.primary,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="flash"
+                    size={16}
+                    color={rapidFire ? palette.primary : palette.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.secondaryBtnText,
+                      { color: rapidFire ? palette.primary : palette.textSecondary },
+                    ]}
+                  >
+                    {rapidFire
+                      ? isEl
+                        ? 'Συνεχής Σάρωση: ΕΝΕΡΓΗ'
+                        : 'Rapid-Fire Mode: ON'
+                      : isEl
+                        ? 'Συνεχής Σάρωση (πολλά προϊόντα)'
+                        : 'Rapid-Fire Mode (multi-scan)'}
                   </Text>
                 </Pressable>
               )}
@@ -376,28 +417,23 @@ export default function ScanScreen() {
                 <TextInput
                   value={barcodeInput}
                   onChangeText={setBarcodeInput}
-                  placeholder="Enter UPC / EAN barcode..."
+                  placeholder={isEl ? 'Barcode (520...)' : 'Enter barcode...'}
                   placeholderTextColor={palette.textMuted}
                   keyboardType="numeric"
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.background, borderColor: palette.border, color: palette.text, flex: 1 },
-                  ]}
+                  style={[styles.input, { color: palette.text, flex: 1 }]}
                 />
                 <Pressable
                   onPress={() => handleBarcodeLookup(barcodeInput)}
-                  style={[styles.primaryBtn, { backgroundColor: palette.primary }]}>
+                  style={[styles.primaryBtn, { backgroundColor: palette.primary }]}
+                >
                   {barcodeBusy ? (
-                    <ActivityIndicator size="small" color={palette.primaryText} />
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
-                    <Text style={[styles.primaryBtnText, { color: palette.primaryText }]}>Lookup</Text>
+                    <Text style={styles.primaryBtnText}>{isEl ? 'Αναζήτηση' : 'Lookup'}</Text>
                   )}
                 </Pressable>
               </View>
 
-              <Text style={[styles.miniLabel, { color: palette.textMuted }]}>
-                Instant Test Barcodes (Offline + Nutrition Catalog):
-              </Text>
               <View style={styles.demoWrap}>
                 {DEMO_BARCODES.map((b) => (
                   <Pressable
@@ -406,134 +442,158 @@ export default function ScanScreen() {
                       setBarcodeInput(b.barcode);
                       handleBarcodeLookup(b.barcode);
                     }}
-                    style={[styles.demoChip, { backgroundColor: palette.surfaceMuted }]}>
+                    style={styles.demoChip}
+                  >
                     <Text style={[styles.demoChipText, { color: palette.text }]}>{b.label}</Text>
                   </Pressable>
                 ))}
               </View>
-            </View>
+            </GlassCard>
 
-            {/* Scanned Product Confirmation Card */}
-            {scannedProduct && (
-              <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.primary }]}>
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.prodTitle, { color: palette.text }]}>
-                      {scannedProduct.name}
-                    </Text>
-                    <Text style={[styles.prodSub, { color: palette.textSecondary }]}>
-                      {scannedProduct.brand ?? scannedProduct.category} ·{' '}
-                      {scannedProduct.kcalPer100} kcal /{' '}
-                      {scannedProduct.defaultUnit === 'count' ? '1 ct' : `100 ${scannedProduct.defaultUnit}`}
-                    </Text>
-                  </View>
-                  {scanSource && <Badge label={scanSource} tone="primary" />}
+            {foundProduct && (
+              <GlassCard style={{ borderColor: palette.primary }}>
+                <View style={{ gap: 2 }}>
+                  <Text style={[styles.prodTitle, { color: palette.text }]}>
+                    {localizeProductName(foundProduct, language)}
+                  </Text>
+                  <Text style={[styles.prodSub, { color: palette.textSecondary }]}>
+                    {formatEur(foundProduct.avgUnitPrice, language)} · {foundProduct.kcalPer100}{' '}
+                    kcal
+                  </Text>
                 </View>
-
                 <View style={styles.fieldRow}>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                      Quantity ({scannedProduct.defaultUnit})
+                      {isEl ? 'Ποσότητα' : 'Quantity'} ({foundProduct.defaultUnit})
                     </Text>
                     <TextInput
-                      value={scanQty}
-                      onChangeText={setScanQty}
+                      value={qtyInput}
+                      onChangeText={setQtyInput}
                       keyboardType="numeric"
-                      style={[
-                        styles.input,
-                        { backgroundColor: palette.background, borderColor: palette.border, color: palette.text },
-                      ]}
+                      style={[styles.input, { color: palette.text }]}
                     />
                   </View>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                      Expires In (days)
+                      {isEl ? 'Ημέρες' : 'Days'}
                     </Text>
                     <TextInput
-                      value={scanShelfDays}
-                      onChangeText={setScanShelfDays}
+                      value={daysInput}
+                      onChangeText={setDaysInput}
                       keyboardType="numeric"
-                      style={[
-                        styles.input,
-                        { backgroundColor: palette.background, borderColor: palette.border, color: palette.text },
-                      ]}
+                      style={[styles.input, { color: palette.text }]}
                     />
                   </View>
                 </View>
-
                 <Pressable
-                  onPress={handleSaveScannedProduct}
-                  style={[styles.fullBtn, { backgroundColor: palette.primary }]}>
-                  <Ionicons name="checkmark-circle-outline" size={18} color={palette.primaryText} />
-                  <Text style={[styles.primaryBtnText, { color: palette.primaryText }]}>
-                    Add Batch to Pantry
+                  onPress={async () => {
+                    const qty = Math.max(1, parseFloat(qtyInput) || foundProduct.defaultPackageQty);
+                    const days = Math.max(1, parseInt(daysInput, 10) || foundProduct.defaultShelfLifeDays);
+                    await addInventoryBatch({
+                      product: { ...foundProduct, defaultPackageQty: qty, defaultShelfLifeDays: days },
+                      quantity: qty,
+                      expiresAt: addDays(new Date(), days).toISOString(),
+                    });
+                    notify(
+                      `+ ${localizeProductName(foundProduct, language)} (${formatQuantity(qty, foundProduct.defaultUnit)})`
+                    );
+                    setFoundProduct(null);
+                    setBarcodeInput('');
+                  }}
+                  style={[styles.fullBtn, { backgroundColor: palette.primary }]}
+                >
+                  <Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>
+                    {isEl ? 'Προσθήκη' : 'Add to Pantry'}
                   </Text>
                 </Pressable>
-              </View>
+              </GlassCard>
             )}
           </View>
         )}
 
-        {/* MODE 2: RECEIPT OCR PARSER */}
         {mode === 'receipt' && (
           <View style={{ gap: 14 }}>
-            <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-              <View style={styles.rowBetween}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.cardTitle, { color: palette.text }]}>Receipt OCR Scanner</Text>
-                  <Text style={[styles.prodSub, { color: palette.textSecondary }]}>
-                    Engine: {ocrEngineUsed}
-                  </Text>
+            <GlassCard>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>
+                {isEl ? 'Απόδειξη (Cloudflare AI OCR + QR)' : 'Receipt (Cloudflare AI OCR + QR)'}
+              </Text>
+
+              {qrCamOpen && Platform.OS !== 'web' && (
+                <View style={styles.cameraBox}>
+                  <CameraView
+                    style={StyleSheet.absoluteFill}
+                    barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                    onBarcodeScanned={({ data }) => {
+                      if (data && !receiptBusy) handleQrReceipt(data);
+                    }}
+                  />
+                  <View style={styles.reticle} />
+                  <Pressable onPress={() => setQrCamOpen(false)} style={styles.closeCamBtn}>
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
+                      {isEl ? 'Κλείσιμο' : 'Close'}
+                    </Text>
+                  </Pressable>
                 </View>
-                <Badge label={ocrBusy ? 'Scanning...' : 'On-Device'} tone="success" />
-              </View>
+              )}
 
               <View style={styles.fieldRow}>
                 <Pressable
-                  onPress={handleCaptureReceiptPhoto}
-                  disabled={ocrBusy}
+                  onPress={handleReceiptCamera}
+                  disabled={receiptBusy}
                   style={[
                     styles.fullBtn,
-                    { flex: 1, backgroundColor: palette.primary, opacity: ocrBusy ? 0.6 : 1 },
-                  ]}>
-                  {ocrBusy ? (
-                    <ActivityIndicator size="small" color={palette.primaryText} />
+                    { flex: 1, backgroundColor: palette.primary, opacity: receiptBusy ? 0.6 : 1 },
+                  ]}
+                >
+                  {receiptBusy ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
-                    <Ionicons name="camera-outline" size={17} color={palette.primaryText} />
+                    <Ionicons name="camera-outline" size={17} color="#FFFFFF" />
                   )}
-                  <Text style={[styles.primaryBtnText, { color: palette.primaryText }]}>
-                    Take Photo
-                  </Text>
+                  <Text style={styles.primaryBtnText}>{isEl ? 'Κάμερα' : 'Camera'}</Text>
                 </Pressable>
+
+                {Platform.OS !== 'web' && (
+                  <Pressable
+                    onPress={async () => {
+                      if (!camPerm?.granted) {
+                        const res = await requestCamPerm();
+                        if (!res.granted) return;
+                      }
+                      setQrCamOpen((v) => !v);
+                    }}
+                    disabled={receiptBusy}
+                    style={[styles.secondaryBtn, { flex: 0.85, opacity: receiptBusy ? 0.6 : 1 }]}
+                  >
+                    <Ionicons name="qr-code-outline" size={17} color={palette.primary} />
+                    <Text style={[styles.secondaryBtnText, { color: palette.primary }]}>QR</Text>
+                  </Pressable>
+                )}
+
                 <Pressable
-                  onPress={handlePickReceiptPhoto}
-                  disabled={ocrBusy}
-                  style={[
-                    styles.fullBtn,
-                    { flex: 1, backgroundColor: palette.primarySoft, opacity: ocrBusy ? 0.6 : 1 },
-                  ]}>
-                  <Ionicons name="image-outline" size={17} color={palette.primary} />
-                  <Text style={[styles.primaryBtnText, { color: palette.primary }]}>
-                    Photo Library
+                  onPress={handleReceiptGallery}
+                  disabled={receiptBusy}
+                  style={[styles.secondaryBtn, { flex: 1, opacity: receiptBusy ? 0.6 : 1 }]}
+                >
+                  <Ionicons name="image-outline" size={17} color={palette.text} />
+                  <Text style={[styles.secondaryBtnText, { color: palette.text }]}>
+                    {isEl ? 'Συλλογή' : 'Photo'}
                   </Text>
                 </Pressable>
               </View>
 
-              <Text style={[styles.miniLabel, { color: palette.textMuted }]}>
-                Or test parser with sample receipts:
-              </Text>
               <View style={styles.demoWrap}>
-                {SAMPLE_RECEIPTS.map((preset) => (
+                {SAMPLE_RECEIPTS.map((sr) => (
                   <Pressable
-                    key={preset.id}
+                    key={sr.id}
                     onPress={() => {
-                      setReceiptText(preset.rawText);
-                      handleParseReceiptText(preset.rawText);
+                      setReceiptText(sr.rawText);
+                      handleParseText(sr.rawText);
                     }}
-                    style={[styles.demoChip, { backgroundColor: palette.surfaceMuted }]}>
-                    <Text style={[styles.demoChipText, { color: palette.text }]}>
-                      Sample: {preset.label}
-                    </Text>
+                    style={styles.demoChip}
+                  >
+                    <Text style={[styles.demoChipText, { color: palette.text }]}>{sr.label}</Text>
                   </Pressable>
                 ))}
               </View>
@@ -542,56 +602,102 @@ export default function ScanScreen() {
                 value={receiptText}
                 onChangeText={setReceiptText}
                 multiline
-                numberOfLines={7}
+                numberOfLines={5}
                 textAlignVertical="top"
-                placeholder="Paste raw receipt OCR text..."
+                placeholder={
+                  isEl
+                    ? 'Κείμενο απόδειξης ή link QR (π.χ. epsilondata.gr)...'
+                    : 'Paste receipt text or QR link (e.g. epsilondata.gr)...'
+                }
                 placeholderTextColor={palette.textMuted}
-                style={[
-                  styles.receiptInput,
-                  { backgroundColor: palette.background, borderColor: palette.border, color: palette.text },
-                ]}
+                style={[styles.receiptInput, { color: palette.text }]}
               />
 
               <Pressable
-                onPress={() => handleParseReceiptText()}
-                style={[styles.fullBtn, { backgroundColor: palette.primary }]}>
-                <Ionicons name="sparkles" size={16} color={palette.primaryText} />
-                <Text style={[styles.primaryBtnText, { color: palette.primaryText }]}>
-                  Parse & Match Receipt Items
-                </Text>
+                onPress={() => handleParseText()}
+                disabled={receiptBusy}
+                style={[
+                  styles.fullBtn,
+                  { backgroundColor: palette.primary, opacity: receiptBusy ? 0.6 : 1 },
+                ]}
+              >
+                {receiptBusy ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+                )}
+                <Text style={styles.primaryBtnText}>{isEl ? 'Ανάλυση' : 'Parse'}</Text>
               </Pressable>
-            </View>
+            </GlassCard>
 
-            {/* Parsed Receipt Review */}
-            {parsedReceipt && (
-              <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.primary }]}>
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.cardTitle, { color: palette.text }]}>
-                      {parsedReceipt.merchantName}
-                    </Text>
-                    <Text style={[styles.prodSub, { color: palette.textSecondary }]}>
-                      {parsedReceipt.lines.filter((l) => l.selected).length} of{' '}
-                      {parsedReceipt.lines.length} items selected · Total $
-                      {parsedReceipt.total.toFixed(2)}
-                    </Text>
+            {qrNotice && (
+              <GlassCard style={{ borderColor: palette.warning }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="qr-code-outline" size={20} color={palette.warning} />
+                  <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>
+                    {qrNotice.providerLabel}
+                  </Text>
+                </View>
+                <Text style={{ color: palette.textSecondary, fontSize: 13, fontWeight: '600' }}>
+                  {isEl ? qrNotice.messageEl : qrNotice.messageEn}
+                </Text>
+                {qrNotice.sourceUrl ? (
+                  <View style={styles.fieldRow}>
+                    {isNativeWebViewAvailable() && (
+                      <Pressable
+                        onPress={() => {
+                          setWebViewProvider(qrNotice.providerLabel);
+                          setWebViewUrl(qrNotice.sourceUrl);
+                        }}
+                        style={[styles.fullBtn, { flex: 1, backgroundColor: palette.primary }]}
+                      >
+                        <Ionicons name="browsers-outline" size={16} color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>WebView</Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={() => Linking.openURL(qrNotice.sourceUrl).catch(() => {})}
+                      style={[styles.secondaryBtn, { flex: 1, borderColor: palette.primary }]}
+                    >
+                      <Ionicons name="open-outline" size={16} color={palette.primary} />
+                      <Text style={[styles.secondaryBtnText, { color: palette.primary }]}>
+                        Browser
+                      </Text>
+                    </Pressable>
                   </View>
-                  <Badge label="Review" tone="primary" />
+                ) : null}
+              </GlassCard>
+            )}
+
+            {parsedReceipt && (
+              <GlassCard style={{ borderColor: palette.primary }}>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.cardTitle, { color: palette.text }]}>
+                    {parsedReceipt.merchantName}
+                  </Text>
+                  <Text style={[styles.priceText, { color: palette.primary }]}>
+                    {formatEur(parsedReceipt.total, language)}
+                  </Text>
                 </View>
 
                 <View style={{ gap: 8 }}>
                   {parsedReceipt.lines.map((line) => (
                     <Pressable
                       key={line.id}
-                      onPress={() => toggleReceiptLine(line.id)}
-                      style={[
-                        styles.parsedRow,
-                        {
-                          backgroundColor: line.selected ? palette.background : palette.surfaceMuted,
-                          borderColor: palette.borderSubtle,
-                          opacity: line.selected ? 1 : 0.55,
-                        },
-                      ]}>
+                      onPress={() =>
+                        setParsedReceipt((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                lines: prev.lines.map((l) =>
+                                  l.id === line.id ? { ...l, selected: !l.selected } : l
+                                ),
+                              }
+                            : null
+                        )
+                      }
+                      style={[styles.parsedRow, { opacity: line.selected ? 1 : 0.45 }]}
+                    >
                       <Ionicons
                         name={line.selected ? 'checkbox' : 'square-outline'}
                         size={20}
@@ -599,102 +705,103 @@ export default function ScanScreen() {
                       />
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.parsedName, { color: palette.text }]}>
-                          {line.normalizedName}
+                          {line.matchedProductId
+                            ? localizeProductName(
+                                { id: line.matchedProductId, name: line.normalizedName },
+                                language
+                              )
+                            : line.normalizedName}
                         </Text>
                         <Text style={[styles.parsedSub, { color: palette.textSecondary }]}>
-                          {formatQuantity(line.quantity, line.unit)} · {line.storageLocation} ·{' '}
-                          {line.estimatedShelfLifeDays}d shelf life ·{' '}
-                          {line.matchedProductId
-                            ? `Catalog match (${Math.round(line.matchConfidence * 100)}%)`
-                            : 'New item'}
+                          {formatQuantity(line.quantity, line.unit)}
                         </Text>
                       </View>
                       <Text style={[styles.priceText, { color: palette.text }]}>
-                        ${line.price.toFixed(2)}
+                        {formatEur(line.price, language)}
                       </Text>
                     </Pressable>
                   ))}
                 </View>
 
                 <Pressable
-                  onPress={handleImportReceipt}
-                  style={[styles.fullBtn, { backgroundColor: palette.primary }]}>
-                  <Ionicons name="download-outline" size={17} color={palette.primaryText} />
-                  <Text style={[styles.primaryBtnText, { color: palette.primaryText }]}>
-                    Import {parsedReceipt.lines.filter((l) => l.selected).length} Items to Pantry
+                  onPress={async () => {
+                    const count = await importParsedReceipt(parsedReceipt, receiptText);
+                    notify(isEl ? `Προστέθηκαν ${count} προϊόντα` : `Added ${count} items`);
+                    setParsedReceipt(null);
+                  }}
+                  style={[styles.fullBtn, { backgroundColor: palette.primary }]}
+                >
+                  <Ionicons name="download-outline" size={17} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>
+                    {isEl
+                      ? `Εισαγωγή (${parsedReceipt.lines.filter((l) => l.selected).length})`
+                      : `Import (${parsedReceipt.lines.filter((l) => l.selected).length})`}
                   </Text>
                 </Pressable>
-              </View>
+              </GlassCard>
             )}
           </View>
         )}
 
-        {/* MODE 3: QUICK MANUAL ADD */}
         {mode === 'manual' && (
-          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <Text style={[styles.cardTitle, { color: palette.text }]}>Add Custom Grocery Item</Text>
-
-            <View style={{ gap: 4 }}>
-              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>Item Name</Text>
-              <TextInput
-                value={manualName}
-                onChangeText={setManualName}
-                placeholder="e.g., Organic Strawberries"
-                placeholderTextColor={palette.textMuted}
-                style={[
-                  styles.input,
-                  { backgroundColor: palette.background, borderColor: palette.border, color: palette.text },
-                ]}
-              />
+          <GlassCard>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>
+              {isEl ? 'Νέο Προϊόν' : 'New Item'}
+            </Text>
+            <TextInput
+              value={manualName}
+              onChangeText={setManualName}
+              placeholder={isEl ? 'Όνομα προϊόντος' : 'Item name'}
+              placeholderTextColor={palette.textMuted}
+              style={[styles.input, { color: palette.text }]}
+            />
+            <View style={styles.demoWrap}>
+              {(
+                ['produce', 'dairy', 'protein', 'grains', 'bakery', 'beverages', 'pantry'] as FoodCategory[]
+              ).map((cat) => (
+                <Pressable
+                  key={cat}
+                  onPress={() => {
+                    setManualCat(cat);
+                    setManualZone(CATEGORY_PRIORS[cat].defaultStorage);
+                    setManualDays(String(CATEGORY_PRIORS[cat].defaultShelfLifeDays));
+                    setManualKcal(String(CATEGORY_PRIORS[cat].defaultKcalPer100));
+                  }}
+                  style={[
+                    styles.demoChip,
+                    manualCat === cat && {
+                      backgroundColor: palette.primary,
+                      borderColor: palette.primary,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.demoChipText,
+                      { color: manualCat === cat ? '#FFFFFF' : palette.text },
+                    ]}
+                  >
+                    {localizeCategory(cat, language)}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
-
-            <View style={{ gap: 6 }}>
-              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>Category</Text>
-              <View style={styles.demoWrap}>
-                {(['produce', 'dairy', 'protein', 'grains', 'bakery', 'beverages', 'pantry'] as FoodCategory[]).map(
-                  (c) => (
-                    <Pressable
-                      key={c}
-                      onPress={() => {
-                        setManualCategory(c);
-                        setManualStorage(CATEGORY_PRIORS[c].defaultStorage);
-                        setManualShelfDays(String(CATEGORY_PRIORS[c].defaultShelfLifeDays));
-                        setManualKcal(String(CATEGORY_PRIORS[c].defaultKcalPer100));
-                      }}
-                      style={[
-                        styles.demoChip,
-                        {
-                          backgroundColor: manualCategory === c ? palette.primary : palette.surfaceMuted,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.demoChipText,
-                          { color: manualCategory === c ? palette.primaryText : palette.text },
-                        ]}>
-                        {c}
-                      </Text>
-                    </Pressable>
-                  )
-                )}
-              </View>
-            </View>
-
             <View style={styles.fieldRow}>
               <View style={{ flex: 1, gap: 4 }}>
-                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>Quantity</Text>
+                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                  {isEl ? 'Ποσότητα' : 'Quantity'}
+                </Text>
                 <TextInput
                   value={manualQty}
                   onChangeText={setManualQty}
                   keyboardType="numeric"
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.background, borderColor: palette.border, color: palette.text },
-                  ]}
+                  style={[styles.input, { color: palette.text }]}
                 />
               </View>
               <View style={{ flex: 1, gap: 4 }}>
-                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>Unit</Text>
+                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                  {isEl ? 'Μονάδα' : 'Unit'}
+                </Text>
                 <View style={styles.unitRow}>
                   {(['g', 'ml', 'count'] as BaseUnit[]).map((u) => (
                     <Pressable
@@ -703,284 +810,257 @@ export default function ScanScreen() {
                       style={[
                         styles.unitBtn,
                         {
-                          backgroundColor: manualUnit === u ? palette.primary : palette.surfaceMuted,
+                          backgroundColor:
+                            manualUnit === u ? palette.primary : 'rgba(255, 255, 255, 0.72)',
                         },
-                      ]}>
+                      ]}
+                    >
                       <Text
                         style={{
                           fontSize: 12,
-                          fontWeight: '600',
-                          color: manualUnit === u ? palette.primaryText : palette.text,
-                        }}>
-                        {u}
+                          fontWeight: '700',
+                          color: manualUnit === u ? '#FFFFFF' : palette.text,
+                        }}
+                      >
+                        {u === 'count' && isEl ? 'τεμ' : u}
                       </Text>
                     </Pressable>
                   ))}
                 </View>
               </View>
             </View>
-
             <View style={styles.fieldRow}>
               <View style={{ flex: 1, gap: 4 }}>
-                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                  Kcal / {manualUnit === 'count' ? '1 ct' : `100 ${manualUnit}`}
-                </Text>
+                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>kcal</Text>
                 <TextInput
                   value={manualKcal}
                   onChangeText={setManualKcal}
                   keyboardType="numeric"
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.background, borderColor: palette.border, color: palette.text },
-                  ]}
+                  style={[styles.input, { color: palette.text }]}
                 />
               </View>
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                  Shelf Life (days)
+                  {isEl ? 'Ημέρες' : 'Days'}
                 </Text>
                 <TextInput
-                  value={manualShelfDays}
-                  onChangeText={setManualShelfDays}
+                  value={manualDays}
+                  onChangeText={setManualDays}
                   keyboardType="numeric"
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.background, borderColor: palette.border, color: palette.text },
-                  ]}
+                  style={[styles.input, { color: palette.text }]}
                 />
               </View>
             </View>
-
             <Pressable
-              onPress={handleManualAdd}
-              style={[styles.fullBtn, { backgroundColor: palette.primary }]}>
-              <Ionicons name="add-circle-outline" size={18} color={palette.primaryText} />
-              <Text style={[styles.primaryBtnText, { color: palette.primaryText }]}>
-                Save to Pantry
-              </Text>
+              onPress={async () => {
+                if (!manualName.trim()) {
+                  notify(isEl ? 'Εισάγετε όνομα.' : 'Enter an item name.');
+                  return;
+                }
+                const prior = CATEGORY_PRIORS[manualCat];
+                const qty = Math.max(1, parseFloat(manualQty) || 1);
+                const days = Math.max(1, parseInt(manualDays, 10) || prior.defaultShelfLifeDays);
+                const kcal = Math.max(0, parseFloat(manualKcal) || prior.defaultKcalPer100);
+                const prod: Product = {
+                  id: `prod_custom_${Date.now()}`,
+                  barcode: null,
+                  name: manualName.trim(),
+                  brand: isEl ? 'Δικό μου' : 'Custom',
+                  category: manualCat,
+                  defaultUnit: manualUnit,
+                  defaultPackageQty: qty,
+                  servingSize: manualUnit === 'count' ? 1 : Math.round(qty / 4),
+                  servingLabel: manualUnit === 'count' ? '1 τεμ.' : '1 μερίδα',
+                  kcalPer100: kcal,
+                  proteinPer100: 8,
+                  carbsPer100: 15,
+                  fatPer100: 4,
+                  fiberPer100: 2,
+                  defaultShelfLifeDays: days,
+                  storageLocation: manualZone,
+                  avgUnitPrice: 2.8,
+                  aisle: prior.defaultAisle,
+                  isStaple: false,
+                  updatedAt: new Date().toISOString(),
+                };
+                await addInventoryBatch({
+                  product: prod,
+                  quantity: qty,
+                  storageLocation: manualZone,
+                  expiresAt: addDays(new Date(), days).toISOString(),
+                });
+                notify(`+ ${prod.name}`);
+                setManualName('');
+              }}
+              style={[styles.fullBtn, { backgroundColor: palette.primary }]}
+            >
+              <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.primaryBtnText}>{isEl ? 'Αποθήκευση' : 'Save'}</Text>
             </Pressable>
-          </View>
+          </GlassCard>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardAwareContainer>
+
+      <GreekQrReceiptWebViewModal
+        visible={Boolean(webViewUrl)}
+        url={webViewUrl}
+        providerLabel={webViewProvider}
+        language={language}
+        onClose={() => setWebViewUrl(null)}
+        onExtracted={async (payload) => {
+          setWebViewUrl(null);
+          setQrNotice(null);
+          if (payload.type === 'text') {
+            setReceiptText(payload.text);
+            setReceiptBusy(true);
+            try {
+              const parsed = await parseAndEnrichManualReceiptText(payload.text, fullCatalog);
+              setParsedReceipt(parsed);
+              notify(
+                isEl
+                  ? `Βρέθηκαν ${parsed.lines.length} προϊόντα (QR WebView)`
+                  : `Found ${parsed.lines.length} items (QR WebView)`
+              );
+            } finally {
+              setReceiptBusy(false);
+            }
+          } else if (payload.type === 'image') {
+            await runReceiptImage(`data:image/jpeg;base64,${payload.base64}`, payload.base64);
+          }
+        }}
+      />
+
+      <WebCameraCaptureModal
+        visible={webCamOpen}
+        language={language}
+        title={isEl ? 'Φωτογραφία Απόδειξης' : 'Receipt Photo'}
+        quality={0.65}
+        onClose={() => setWebCamOpen(false)}
+        onCaptured={(dataUrl, b64) => {
+          setWebCamOpen(false);
+          runReceiptImage(dataUrl, b64);
+        }}
+        onFallbackGallery={handleReceiptGallery}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  scroll: {
-    padding: Spacing.lg,
-    paddingBottom: 44,
-    gap: 14,
-  },
-  title: {
-    fontSize: 25,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-  },
-  subtitle: {
-    fontSize: 13,
-    marginTop: 2,
-  },
-  toast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    borderRadius: Radii.md,
-    borderWidth: 1,
-  },
-  toastText: {
-    fontSize: 13,
-    fontWeight: '600',
-    flex: 1,
-  },
-  segmentBar: {
-    flexDirection: 'row',
-    padding: 4,
-    borderRadius: Radii.md,
-    gap: 4,
-  },
+  safe: { flex: 1, backgroundColor: 'transparent' },
+  scroll: { padding: Spacing.lg, paddingBottom: 44, gap: 14 },
+  title: { fontSize: 26, fontWeight: '800', letterSpacing: -0.6 },
+  toastRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
+  toastText: { fontSize: 13, fontWeight: '700', flex: 1 },
+  segmentShell: { borderRadius: Radii.md },
+  segmentBar: { flexDirection: 'row', padding: 5, gap: 4 },
   segmentBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
+    gap: 5,
+    paddingVertical: 10,
     borderRadius: Radii.sm + 2,
   },
-  segmentLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  card: {
-    borderRadius: Radii.lg,
-    borderWidth: 1,
-    padding: Spacing.md,
-    gap: 12,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  cameraPrompt: {
-    borderRadius: Radii.md,
-    paddingVertical: 26,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    gap: 6,
-  },
-  cameraPromptTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  cameraPromptSub: {
-    fontSize: 12,
-    textAlign: 'center',
-  },
+  segmentLabel: { fontSize: 12, fontWeight: '800' },
+  cardTitle: { fontSize: 16, fontWeight: '800' },
   cameraBox: {
-    height: 220,
+    height: 210,
     borderRadius: Radii.md,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#000',
   },
-  reticle: {
-    width: 210,
-    height: 110,
-    borderWidth: 2,
-    borderColor: '#52B788',
-    borderRadius: 12,
+  reticle: { width: '72%', height: 92, borderWidth: 2, borderColor: '#00E0A4', borderRadius: 12 },
+  rapidBanner: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
   closeCamBtn: {
     position: 'absolute',
-    bottom: 12,
+    bottom: 10,
     backgroundColor: 'rgba(0,0,0,0.65)',
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 99,
   },
-  inputRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
+  cameraPrompt: { borderRadius: Radii.md, paddingVertical: 22, alignItems: 'center', gap: 6 },
+  cameraPromptTitle: { fontSize: 15, fontWeight: '800' },
+  inputRow: { flexDirection: 'row', gap: 8 },
   input: {
-    borderWidth: 1,
-    borderRadius: Radii.sm + 2,
-    paddingHorizontal: 12,
-    height: 42,
-    fontSize: 14,
-  },
-  receiptInput: {
-    borderWidth: 1,
-    borderRadius: Radii.sm + 2,
-    padding: 10,
-    minHeight: 136,
-    fontSize: 12,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-  },
-  primaryBtn: {
-    paddingHorizontal: 16,
-    height: 42,
-    borderRadius: Radii.sm + 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fullBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 46,
+    borderWidth: 1.25,
+    borderColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: 'rgba(255, 255, 255, 0.78)',
     borderRadius: Radii.md,
-  },
-  primaryBtnText: {
+    paddingHorizontal: 12,
+    height: 44,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '500',
   },
+  primaryBtn: { paddingHorizontal: 16, height: 44, borderRadius: Radii.md, alignItems: 'center', justifyContent: 'center' },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   secondaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: Radii.full,
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    borderRadius: Radii.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.76)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.95)',
   },
-  secondaryBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  miniLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  demoWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
-  },
+  secondaryBtnText: { fontSize: 13, fontWeight: '700' },
+  fullBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, height: 44, borderRadius: Radii.md },
+  demoWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   demoChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
     borderRadius: Radii.full,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.95)',
   },
-  demoChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  rowBetween: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-  },
-  prodTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  prodSub: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  fieldRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+  demoChipText: { fontSize: 12, fontWeight: '700' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  prodTitle: { fontSize: 16, fontWeight: '800' },
+  prodSub: { fontSize: 12, fontWeight: '600' },
+  fieldRow: { flexDirection: 'row', gap: 10 },
+  fieldLabel: { fontSize: 11, fontWeight: '700' },
+  receiptInput: {
+    borderWidth: 1.25,
+    borderColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: 'rgba(255, 255, 255, 0.76)',
+    borderRadius: Radii.md,
+    padding: 12,
+    minHeight: 110,
+    fontSize: 13,
+    fontFamily: 'monospace',
   },
   parsedRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 10,
-    borderRadius: Radii.sm + 2,
+    padding: 11,
+    borderRadius: Radii.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
     borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.92)',
   },
-  parsedName: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  parsedSub: {
-    fontSize: 11,
-    marginTop: 2,
-  },
-  priceText: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  unitRow: {
-    flexDirection: 'row',
-    gap: 6,
-    height: 42,
-  },
-  unitBtn: {
-    flex: 1,
-    borderRadius: Radii.sm + 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  parsedName: { fontSize: 14, fontWeight: '700' },
+  parsedSub: { fontSize: 12, fontWeight: '600' },
+  priceText: { fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  unitRow: { flexDirection: 'row', gap: 6, height: 44 },
+  unitBtn: { flex: 1, borderRadius: Radii.md, alignItems: 'center', justifyContent: 'center' },
 });
