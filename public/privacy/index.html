@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PantryPal — Privacy Policy</title>
-  <meta name="description" content="Privacy Policy for PantryPal (com.pantrypulse.app) — offline-first smart pantry, receipt OCR, barcode scanner, and nutrition tracker." />
+  <meta name="description" content="Privacy Policy for PantryPal (pantrypal.app) — offline-first smart pantry, receipt OCR, barcode scanner, and nutrition tracker." />
   <style>
     :root {
       --bg-top: #eaf8ff;
@@ -128,7 +128,7 @@
     <div class="topbar">
       <a class="brand" href="https://pantrypal-gr.web.app/">
         <span>PantryPal</span>
-        <span class="badge">v2.0</span>
+        <span class="badge">v2.1</span>
       </a>
       <div class="lang-toggle" role="group" aria-label="Language">
         <button id="btn-en" class="active" type="button" onclick="setLang('en')">English</button>
@@ -140,7 +140,7 @@
       <!-- ENGLISH -->
       <article id="content-en">
         <h1>Privacy Policy</h1>
-        <p class="meta">Effective Date: November 30, 2026 &middot; App: <strong>PantryPal</strong> (<code>com.pantrypulse.app</code>) &middot; Web: <a href="https://pantrypal-gr.web.app">pantrypal-gr.web.app</a></p>
+        <p class="meta">Effective Date: December 8, 2026 &middot; App: <strong>PantryPal</strong> (<code>pantrypal.app</code>) &middot; Web: <a href="https://pantrypal-gr.web.app">pantrypal-gr.web.app</a></p>
 
         <div class="highlight">
           <strong>Summary:</strong> PantryPal is an <strong>offline-first</strong> app. Your pantry items, expiry dates, meal logs, nutrition goals, and shopping lists stay locally on your device. We do not require an account, do not run ads, and do not sell or share your personal data.
@@ -151,15 +151,16 @@
 
         <h2>2. Camera &amp; Photo Library Permissions</h2>
         <ul>
-          <li><strong>Camera (<code>CAMERA</code>):</strong> Used solely when you choose to scan product barcodes, photograph grocery receipts for on-device text recognition (OCR), or capture food photos for meal nutrition estimation.</li>
+          <li><strong>Camera (<code>CAMERA</code>):</strong> Used solely when you choose to scan product barcodes, photograph grocery receipts for OCR, or capture food photos for meal nutrition estimation.</li>
           <li><strong>Photo Library:</strong> Used only when you manually select an existing receipt or meal image to import.</li>
-          <li><strong>On-Device Processing:</strong> Receipt OCR (Google ML Kit / Apple Vision / Tesseract) and food image classification run locally on your device. Photos are not uploaded to PantryPal servers.</li>
+          <li><strong>Receipt &amp; Food Photo Processing:</strong> Images can be processed locally on your device (ML Kit / Vision / Tesseract) or transiently analyzed via PantryPal&rsquo;s Cloudflare Workers AI edge endpoint to extract grocery items or estimate meal macros. Images are processed in memory and are <strong>not</strong> permanently stored, sold, or used for advertising.</li>
         </ul>
 
         <h2>3. Optional Network Requests</h2>
         <ul>
-          <li><strong>Barcode Lookup:</strong> When you scan a product barcode not found in the local catalog, PantryPal queries the public <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> API using only the barcode number to retrieve product name and nutrition facts.</li>
-          <li><strong>Optional Multi-Device Sync:</strong> Disabled by default. If you choose to pair devices with a sync code, your pantry snapshot is exchanged through the relay service (<code>ntfy.sh</code>) or a custom endpoint URL that you configure in Settings. You can disable sync at any time.</li>
+          <li><strong>Barcode Lookup:</strong> Queries the public <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> database (cached via Cloudflare Workers KV, with AI nutrition fallback) using only the barcode number to retrieve product name and nutrition facts.</li>
+          <li><strong>AI Zero-Waste Chef:</strong> When you tap Generate Recipes, only the names and quantities of expiring pantry ingredients (no personal identifiers) are sent transiently to Cloudflare Workers AI to generate recipe suggestions.</li>
+          <li><strong>Optional Multi-Device Sync:</strong> Disabled by default. If you choose to pair devices with a sync code, your pantry snapshot is synchronized via PantryPal&rsquo;s private Cloudflare D1 vault (or a custom endpoint URL you configure in Settings). You can disable sync at any time.</li>
           <li><strong>ML Models &amp; App Updates:</strong> The app may download static food recognition model files hosted at <code>pantrypal-gr.web.app/models/</code> and check for over-the-air app updates via Expo Updates (<code>u.expo.dev</code>).</li>
         </ul>
 
@@ -179,13 +180,13 @@
         <p>We may update this Privacy Policy as new features are added. The latest version will always be published at <a href="https://pantrypal-gr.web.app/privacy">https://pantrypal-gr.web.app/privacy</a>.</p>
 
         <h2>9. Contact Us</h2>
-        <p>If you have any questions about this Privacy Policy or data deletion, contact the developer at <a href="mailto:greekminecraftplayer@gmail.com">greekminecraftplayer@gmail.com</a>.</p>
+        <p>If you have any questions about this Privacy Policy or data deletion, contact the developer at <a href="mailto:philipververis@gmail.com">philipververis@gmail.com</a>.</p>
       </article>
 
       <!-- GREEK -->
       <article id="content-el" class="hidden">
         <h1>Πολιτική Απορρήτου</h1>
-        <p class="meta">Ημερομηνία ισχύος: 30 Νοεμβρίου 2026 &middot; Εφαρμογή: <strong>PantryPal</strong> (<code>com.pantrypulse.app</code>) &middot; Web: <a href="https://pantrypal-gr.web.app">pantrypal-gr.web.app</a></p>
+        <p class="meta">Ημερομηνία ισχύος: 8 Δεκεμβρίου 2026 &middot; Εφαρμογή: <strong>PantryPal</strong> (<code>pantrypal.app</code>) &middot; Web: <a href="https://pantrypal-gr.web.app">pantrypal-gr.web.app</a></p>
 
         <div class="highlight">
           <strong>Σύνοψη:</strong> Το PantryPal λειτουργεί κατά προτεραιότητα <strong>εκτός σύνδεσης (offline-first)</strong>. Τα προϊόντα, οι ημερομηνίες λήξης, τα γεύματα και οι λίστες αγορών αποθηκεύονται τοπικά στη συσκευή σας. Δεν απαιτείται λογαριασμός, δεν υπάρχουν διαφημίσεις και δεν πωλούμε προσωπικά δεδομένα.
@@ -198,13 +199,14 @@
         <ul>
           <li><strong>Κάμερα (<code>CAMERA</code>):</strong> Χρησιμοποιείται μόνο όταν επιλέγετε να σαρώσετε barcode, αποδείξεις σούπερ μάρκετ (OCR) ή φωτογραφίες φαγητού για υπολογισμό θερμίδων.</li>
           <li><strong>Συλλογή φωτογραφιών:</strong> Χρησιμοποιείται μόνο όταν επιλέγετε χειροκίνητα μια εικόνα από τη συσκευή σας.</li>
-          <li><strong>Τοπική επεξεργασία:</strong> Η αναγνώριση κειμένου (ML Kit / Vision / Tesseract) και η αναγνώριση φαγητού εκτελούνται τοπικά στη συσκευή. Οι φωτογραφίες δεν ανεβαίνουν στους διακομιστές μας.</li>
+          <li><strong>Επεξεργασία Εικόνων Αποδείξεων &amp; Φαγητού:</strong> Οι εικόνες επεξεργάζονται τοπικά (ML Kit / Vision / Tesseract) ή αναλύονται παροδικά στη μνήμη μέσω του Cloudflare Workers AI endpoint του PantryPal για εξαγωγή προϊόντων ή εκτίμηση θερμίδων. Οι φωτογραφίες <strong>δεν</strong> αποθηκεύονται μόνιμα, δεν πωλούνται και δεν χρησιμοποιούνται για διαφήμιση.</li>
         </ul>
 
         <h2>3. Προαιρετικές Δικτυακές Κλήσεις</h2>
         <ul>
-          <li><strong>Αναζήτηση Barcode:</strong> Αποστέλλεται μόνο ο κωδικός barcode στο ανοιχτό API του <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> για λήψη ονόματος και διατροφικών στοιχείων προϊόντος.</li>
-          <li><strong>Προαιρετικός Συγχρονισμός Συσκευών:</strong> Απενεργοποιημένος από προεπιλογή. Μόνο εφόσον ενεργοποιήσετε κωδικό συγχρονισμού, τα δεδομένα μεταφέρονται μέσω του relay (<code>ntfy.sh</code>) ή δικού σας endpoint.</li>
+          <li><strong>Αναζήτηση Barcode:</strong> Αποστέλλεται μόνο ο κωδικός barcode μέσω της cache Cloudflare Workers KV στο ανοιχτό API του <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (με εφεδρική εκτίμηση AI) για λήψη ονόματος και διατροφικών στοιχείων προϊόντος.</li>
+          <li><strong>AI Chef Μηδενικής Σπατάλης:</strong> Όταν ζητάτε προτάσεις συνταγών, αποστέλλονται παροδικά στο Cloudflare Workers AI μόνο τα ονόματα και οι ποσότητες των υλικών που λήγουν σύντομα (χωρίς προσωπικά δεδομένα).</li>
+          <li><strong>Προαιρετικός Συγχρονισμός Συσκευών:</strong> Απενεργοποιημένος από προεπιλογή. Μόνο εφόσον ενεργοποιήσετε κωδικό συγχρονισμού, τα δεδομένα συγχρονίζονται μέσω του ιδιωτικού Cloudflare D1 vault του PantryPal (ή δικού σας endpoint στις Ρυθμίσεις).</li>
           <li><strong>Μοντέλα ML &amp; Ενημερώσεις:</strong> Λήψη στατικών μοντέλων αναγνώρισης τροφίμων από <code>pantrypal-gr.web.app/models/</code> και έλεγχος ενημερώσεων μέσω Expo Updates (<code>u.expo.dev</code>).</li>
         </ul>
 
@@ -215,7 +217,7 @@
         <p>Μπορείτε να διαγράψετε οριστικά όλα τα δεδομένα σας ανά πάσα στιγμή από τις <strong>Ρυθμίσεις</strong> της εφαρμογής ή απεγκαθιστώντας το PantryPal.</p>
 
         <h2>6. Επικοινωνία</h2>
-        <p>Για ερωτήσεις σχετικά με το απόρρητο, επικοινωνήστε στο <a href="mailto:greekminecraftplayer@gmail.com">greekminecraftplayer@gmail.com</a>.</p>
+        <p>Για ερωτήσεις σχετικά με το απόρρητο, επικοινωνήστε στο <a href="mailto:philipververis@gmail.com">philipververis@gmail.com</a>.</p>
       </article>
     </main>
 

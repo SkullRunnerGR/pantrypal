@@ -3,12 +3,17 @@ export interface ThemePalette {
   surface: string;
   surfaceElevated: string;
   surfaceMuted: string;
+  glassFill: string;
+  glassFillStrong: string;
+  glassBorder: string;
+  glassHighlight: string;
   border: string;
   borderSubtle: string;
   text: string;
   textSecondary: string;
   textMuted: string;
   primary: string;
+  primaryBright: string;
   primarySoft: string;
   primaryText: string;
   accent: string;
@@ -27,60 +32,39 @@ export interface ThemePalette {
 }
 
 export const LightPalette: ThemePalette = {
-  background: '#F7F6F2',
-  surface: '#FFFFFF',
-  surfaceElevated: '#FFFFFF',
-  surfaceMuted: '#EFECE5',
-  border: '#E4E0D6',
-  borderSubtle: '#EFECE4',
-  text: '#171C18',
-  textSecondary: '#4E5850',
-  textMuted: '#7E877F',
-  primary: '#1B4332',
-  primarySoft: '#E6F1EC',
+  background: '#EAF8FF',
+  surface: 'rgba(255, 255, 255, 0.72)',
+  surfaceElevated: 'rgba(255, 255, 255, 0.86)',
+  surfaceMuted: 'rgba(232, 246, 255, 0.72)',
+  glassFill: 'rgba(255, 255, 255, 0.62)',
+  glassFillStrong: 'rgba(255, 255, 255, 0.82)',
+  glassBorder: 'rgba(255, 255, 255, 0.84)',
+  glassHighlight: 'rgba(255, 255, 255, 0.96)',
+  border: 'rgba(255, 255, 255, 0.78)',
+  borderSubtle: 'rgba(14, 116, 144, 0.10)',
+  text: '#091E2C',
+  textSecondary: '#355166',
+  textMuted: '#637F94',
+  primary: '#00A884',
+  primaryBright: '#00D4A1',
+  primarySoft: 'rgba(0, 196, 154, 0.14)',
   primaryText: '#FFFFFF',
-  accent: '#40916C',
-  accentSoft: '#EBF6F0',
-  success: '#2D6A4F',
-  successSoft: '#E5F4EC',
-  warning: '#C86D1F',
-  warningSoft: '#FDF1E5',
-  danger: '#BA2D2D',
-  dangerSoft: '#FCEAEA',
-  protein: '#2B6CB0',
-  carbs: '#D97706',
-  fat: '#B83280',
-  fiber: '#2F855A',
-  tabBar: '#FFFFFF',
+  accent: '#0EA5E9',
+  accentSoft: 'rgba(14, 165, 233, 0.14)',
+  success: '#059669',
+  successSoft: 'rgba(16, 185, 129, 0.15)',
+  warning: '#EA580C',
+  warningSoft: 'rgba(249, 115, 22, 0.15)',
+  danger: '#E11D48',
+  dangerSoft: 'rgba(244, 63, 94, 0.14)',
+  protein: '#0284C7',
+  carbs: '#F59E0B',
+  fat: '#EC4899',
+  fiber: '#10B981',
+  tabBar: 'rgba(255, 255, 255, 0.76)',
 };
 
-export const DarkPalette: ThemePalette = {
-  background: '#111512',
-  surface: '#1A201C',
-  surfaceElevated: '#212924',
-  surfaceMuted: '#232B26',
-  border: '#2D3731',
-  borderSubtle: '#222A25',
-  text: '#F2F4F0',
-  textSecondary: '#B7C0B8',
-  textMuted: '#838F85',
-  primary: '#52B788',
-  primarySoft: '#193326',
-  primaryText: '#0E1A14',
-  accent: '#74C69D',
-  accentSoft: '#192F24',
-  success: '#52B788',
-  successSoft: '#172E22',
-  warning: '#F4A261',
-  warningSoft: '#352618',
-  danger: '#E76F6F',
-  dangerSoft: '#3A1D1D',
-  protein: '#63B3ED',
-  carbs: '#F6AD55',
-  fat: '#ED64A6',
-  fiber: '#68D391',
-  tabBar: '#161B18',
-};
+export const DarkPalette: ThemePalette = LightPalette;
 
 export const Spacing = {
   xs: 4,
@@ -91,8 +75,8 @@ export const Spacing = {
 } as const;
 
 export const Radii = {
-  sm: 8,
-  md: 14,
-  lg: 20,
+  sm: 10,
+  md: 16,
+  lg: 24,
   full: 999,
 } as const;

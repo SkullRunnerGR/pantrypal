@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AiFoodPhotoScanner } from '@/src/components/AiFoodPhotoScanner';
 import { Badge } from '@/src/components/Badge';
 import { CATEGORY_PRIORS, DEFAULT_PRODUCTS } from '@/src/domain/catalog';
 import {
@@ -37,11 +38,11 @@ import { usePantry } from '@/src/store/PantryContext';
 import { Radii, Spacing } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 
-type ScanTab = 'barcode' | 'receipt' | 'manual';
+type ScanTab = 'barcode' | 'receipt' | 'ai_photo' | 'manual';
 
 export default function ScanScreen() {
   const { palette } = useTheme();
-  const { products, addInventoryBatch, importParsedReceipt } = usePantry();
+  const { products, addInventoryBatch, importParsedReceipt, language } = usePantry();
 
   const referenceCatalog = React.useMemo(() => {
     const existingIds = new Set(products.map((p) => p.id));
@@ -86,13 +87,21 @@ export default function ScanScreen() {
     if (!trimmed) return;
     setBarcodeBusy(true);
     setCameraActive(false);
-    const res = await lookupBarcode(trimmed, products);
+    const res = await lookupBarcode(trimmed, products, language);
     setBarcodeBusy(false);
 
     if (res.found && res.product) {
       setScannedProduct(res.product);
       setScanSource(
-        res.source === 'open_food_facts' ? 'Open Food Facts API' : 'Local Nutrition Catalog'
+        res.source === 'cloudflare_workers_ai'
+          ? 'Cloudflare KV + Workers AI'
+          : res.source === 'cloudflare_kv_edge'
+            ? res.cached
+              ? 'Cloudflare KV Edge (Cached)'
+              : 'Cloudflare Edge Lookup'
+            : res.source === 'open_food_facts'
+              ? 'Open Food Facts API'
+              : 'Local Nutrition Catalog'
       );
       setScanQty(String(res.product.defaultPackageQty));
       setScanShelfDays(String(res.product.defaultShelfLifeDays));
@@ -122,7 +131,10 @@ export default function ScanScreen() {
   const processReceiptAsset = async (uri: string, base64?: string | null) => {
     setOcrBusy(true);
     try {
-      const ocr = await extractReceiptFromImage(uri, referenceCatalog, { base64 });
+      const ocr = await extractReceiptFromImage(uri, referenceCatalog, {
+        base64,
+        lang: language,
+      });
       setReceiptText(ocr.rawText);
       setParsedReceipt(ocr.parsed);
       setOcrEngineUsed(ocr.engineLabel);
@@ -152,8 +164,8 @@ export default function ScanScreen() {
     }
     const result = await ImagePicker.launchCameraAsync({
       mediaTypes: ['images'],
-      quality: 0.9,
-      base64: Boolean(process.env.EXPO_PUBLIC_GOOGLE_VISION_API_KEY),
+      quality: 0.78,
+      base64: true,
     });
     if (!result.canceled && result.assets[0]?.uri) {
       await processReceiptAsset(result.assets[0].uri, result.assets[0].base64);
@@ -163,8 +175,8 @@ export default function ScanScreen() {
   const handlePickReceiptPhoto = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      quality: 0.9,
-      base64: Boolean(process.env.EXPO_PUBLIC_GOOGLE_VISION_API_KEY),
+      quality: 0.78,
+      base64: true,
     });
     if (!result.canceled && result.assets[0]?.uri) {
       await processReceiptAsset(result.assets[0].uri, result.assets[0].base64);
@@ -281,8 +293,9 @@ export default function ScanScreen() {
           {(
             [
               { key: 'barcode', label: 'Barcode', icon: 'barcode-outline' },
-              { key: 'receipt', label: 'Receipt OCR', icon: 'receipt-outline' },
-              { key: 'manual', label: 'Quick Add', icon: 'create-outline' },
+              { key: 'receipt', label: 'Receipt', icon: 'receipt-outline' },
+              { key: 'ai_photo', label: 'AI Photo', icon: 'sparkles-outline' },
+              { key: 'manual', label: 'Add', icon: 'create-outline' },
             ] as const
           ).map((tab) => {
             const active = mode === tab.key;
@@ -310,6 +323,13 @@ export default function ScanScreen() {
             );
           })}
         </View>
+
+        {/* MODE 0: CLOUDFLARE WORKERS AI FOOD PHOTO */}
+        {mode === 'ai_photo' && (
+          <AiFoodPhotoScanner
+            onMealLogged={(title, kcal) => showBanner(`Logged ${title} (+${kcal} kcal)`)}
+          />
+        )}
 
         {/* MODE 1: BARCODE SCANNER */}
         {mode === 'barcode' && (

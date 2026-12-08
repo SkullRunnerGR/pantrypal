@@ -1,12 +1,12 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { useColorScheme } from 'react-native';
 import 'react-native-reanimated';
 
+import { LiquidBackground } from '@/src/components/LiquidBackground';
 import { PantryProvider } from '@/src/store/PantryContext';
-import { DarkPalette, LightPalette } from '@/src/theme/tokens';
+import { LightPalette } from '@/src/theme/tokens';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -17,64 +17,52 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
-  const palette = isDark ? DarkPalette : LightPalette;
+  const palette = LightPalette;
 
   useEffect(() => {
     SplashScreen.hideAsync().catch(() => {});
   }, []);
 
-  const navTheme = isDark
-    ? {
-        ...DarkTheme,
-        colors: {
-          ...DarkTheme.colors,
-          background: palette.background,
-          card: palette.surface,
-          text: palette.text,
-          border: palette.border,
-          primary: palette.primary,
-        },
-      }
-    : {
-        ...DefaultTheme,
-        colors: {
-          ...DefaultTheme.colors,
-          background: palette.background,
-          card: palette.surface,
-          text: palette.text,
-          border: palette.border,
-          primary: palette.primary,
-        },
-      };
+  const navTheme = {
+    ...DefaultTheme,
+    colors: {
+      ...DefaultTheme.colors,
+      background: 'transparent',
+      card: palette.surfaceElevated,
+      text: palette.text,
+      border: palette.border,
+      primary: palette.primary,
+    },
+  };
 
   return (
     <PantryProvider>
-      <ThemeProvider value={navTheme}>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
-        <Stack>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="product/[id]"
-            options={{
-              presentation: 'modal',
-              title: 'Forecast & Batches',
-              headerStyle: { backgroundColor: palette.surface },
-              headerTintColor: palette.text,
-            }}
-          />
-          <Stack.Screen
-            name="settings"
-            options={{
-              presentation: 'modal',
-              title: 'Household & Goals',
-              headerStyle: { backgroundColor: palette.surface },
-              headerTintColor: palette.text,
-            }}
-          />
-        </Stack>
-      </ThemeProvider>
+      <LiquidBackground>
+        <ThemeProvider value={navTheme}>
+          <StatusBar style="dark" />
+          <Stack screenOptions={{ contentStyle: { backgroundColor: 'transparent' } }}>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen
+              name="product/[id]"
+              options={{
+                presentation: 'modal',
+                title: 'Forecast & Batches',
+                headerStyle: { backgroundColor: '#FFFFFF' },
+                headerTintColor: palette.text,
+              }}
+            />
+            <Stack.Screen
+              name="settings"
+              options={{
+                presentation: 'modal',
+                title: 'PantryPal Settings',
+                headerStyle: { backgroundColor: '#FFFFFF' },
+                headerTintColor: palette.text,
+              }}
+            />
+          </Stack>
+        </ThemeProvider>
+      </LiquidBackground>
     </PantryProvider>
   );
 }

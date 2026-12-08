@@ -2,8 +2,8 @@
   "expo": {
     "name": "PantryPal",
     "slug": "pantry-pulse",
-    "version": "2.0.0",
-    "runtimeVersion": "2.0.0",
+    "version": "2.1.0",
+    "runtimeVersion": "2.1.0",
     "updates": {
       "enabled": true,
       "url": "https://u.expo.dev/8855391a-5b56-4a74-8e46-6d447b2b3d18",
@@ -27,8 +27,8 @@
       }
     },
     "android": {
-      "package": "com.pantrypulse.app",
-      "versionCode": 4,
+      "package": "pantrypal.app",
+      "versionCode": 6,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.POST_NOTIFICATIONS",

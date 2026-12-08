@@ -14,8 +14,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AiFoodPhotoScanner } from '@/src/components/AiFoodPhotoScanner';
 import { Badge } from '@/src/components/Badge';
 import { CalorieRing } from '@/src/components/CalorieRing';
+import { CloudflareChefCard } from '@/src/components/CloudflareChefCard';
 import { DEFAULT_PRODUCTS } from '@/src/domain/catalog';
 import { MealType, Product } from '@/src/domain/types';
 import {
@@ -208,6 +210,12 @@ export default function MealsScreen() {
         <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
           <CalorieRing consumed={todayNutrition} profile={profile} />
         </View>
+
+        {/* Cloudflare Workers AI Zero-Waste Chef */}
+        <CloudflareChefCard />
+
+        {/* Cloudflare Workers AI Food Photo Scanner */}
+        <AiFoodPhotoScanner />
 
         {/* 7-Day Calorie Trend */}
         <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>

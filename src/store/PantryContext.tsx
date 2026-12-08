@@ -1,7 +1,11 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Linking from 'expo-linking';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { CATEGORY_PRIORS, DEFAULT_PRODUCTS, RECIPE_TEMPLATES } from '../domain/catalog';
 import {
+  AppLanguage,
   BaseUnit,
+  CloudSyncConfig,
   ConsumptionEvent,
   ConsumptionForecast,
   FoodCategory,
@@ -17,6 +21,7 @@ import {
   ShoppingListItem,
   ShoppingTripPlan,
   StorageLocation,
+  SyncStatus,
   UserProfile,
   ZeroWasteMealRecommendation,
 } from '../domain/types';
@@ -29,7 +34,18 @@ import {
 } from '../ml/nutritionCalculator';
 import { buildSmartShoppingPlan } from '../ml/shoppingScheduler';
 import { recommendZeroWasteMeals } from '../ml/spoilageAndMeals';
+import {
+  generateSyncCode,
+  loadCloudSyncConfig,
+  mergePersistedStates,
+  normalizeSyncCode,
+  pullCloudSnapshot,
+  pushCloudSnapshot,
+  saveCloudSyncConfig,
+} from '../services/cloudSyncService';
 import { syncSmartNotifications } from '../services/notificationService';
+
+const LANG_STORAGE_KEY = 'pantrypulse_lang_v1';
 
 export interface NewMealInput {
   mealType: MealType;
@@ -69,6 +85,17 @@ export interface PantryContextValue {
   weeklyCalories: Array<{ dateKey: string; label: string; kcal: number }>;
   zeroWasteMeals: ZeroWasteMealRecommendation[];
   lastReminderSyncCount: number;
+  // Language
+  language: AppLanguage;
+  setLanguage: (lang: AppLanguage) => Promise<void>;
+  toggleLanguage: () => Promise<void>;
+  // Cloudflare D1 Household Sync
+  syncConfig: CloudSyncConfig | null;
+  syncStatus: SyncStatus;
+  syncMessage: string | null;
+  enableCloudSync: (code?: string, customEndpointUrl?: string) => Promise<string>;
+  disableCloudSync: () => Promise<void>;
+  syncNow: () => Promise<boolean>;
   // Mutations
   addInventoryBatch: (input: AddPantryBatchInput) => Promise<void>;
   importParsedReceipt: (parsed: ParsedReceipt, rawOcrText: string) => Promise<number>;
@@ -94,15 +121,56 @@ export function PantryProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedState | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastReminderSyncCount, setLastReminderSyncCount] = useState(0);
+  const [language, setLanguageState] = useState<AppLanguage>('en');
+  const [syncConfig, setSyncConfig] = useState<CloudSyncConfig | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    pantryRepository
-      .loadOrSeed()
-      .then((loaded) => {
-        if (active) {
-          setState(loaded);
-          setLoading(false);
+    Promise.all([
+      pantryRepository.loadOrSeed(),
+      loadCloudSyncConfig(),
+      AsyncStorage.getItem(LANG_STORAGE_KEY).catch(() => null),
+    ])
+      .then(async ([loaded, cfg, savedLang]) => {
+        if (!active) return;
+        setState(loaded);
+        setSyncConfig(cfg);
+        if (savedLang === 'en' || savedLang === 'el') {
+          setLanguageState(savedLang);
+        }
+        setLoading(false);
+
+        if (cfg.enabled && cfg.syncCode) {
+          setSyncStatus('syncing');
+          try {
+            const remote = await pullCloudSnapshot(cfg);
+            if (remote && active) {
+              const merged = mergePersistedStates({
+                local: loaded,
+                remote: remote.state,
+                localClearedAt: cfg.lastClearedAt,
+                remoteClearedAt: remote.lastClearedAt,
+                localDeletedIds: cfg.deletedIds,
+                remoteDeletedIds: remote.deletedIds,
+              });
+              setState(merged.mergedState);
+              await pantryRepository.saveAll(merged.mergedState);
+              const nextCfg: CloudSyncConfig = {
+                ...cfg,
+                lastSyncedAt: new Date().toISOString(),
+                lastClearedAt: merged.mergedClearedAt,
+                deletedIds: merged.mergedDeletedIds,
+                lastRevision: remote.revision,
+              };
+              setSyncConfig(nextCfg);
+              await saveCloudSyncConfig(nextCfg);
+            }
+            if (active) setSyncStatus('synced');
+          } catch {
+            if (active) setSyncStatus('error');
+          }
         }
       })
       .catch(() => {
@@ -113,10 +181,39 @@ export function PantryProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const persist = useCallback(async (next: PersistedState) => {
-    setState(next);
-    await pantryRepository.saveAll(next);
-  }, []);
+  const persist = useCallback(
+    async (next: PersistedState, opts?: { clearedAt?: string; addDeletedIds?: string[] }) => {
+      setState(next);
+      await pantryRepository.saveAll(next);
+      if (syncConfig) {
+        const updatedCfg: CloudSyncConfig = {
+          ...syncConfig,
+          lastClearedAt: opts?.clearedAt ?? syncConfig.lastClearedAt,
+          deletedIds: opts?.addDeletedIds
+            ? Array.from(new Set([...syncConfig.deletedIds, ...opts.addDeletedIds])).slice(-300)
+            : syncConfig.deletedIds,
+        };
+        if (opts) {
+          setSyncConfig(updatedCfg);
+          await saveCloudSyncConfig(updatedCfg);
+        }
+        if (updatedCfg.enabled && updatedCfg.syncCode) {
+          setSyncStatus('syncing');
+          pushCloudSnapshot(updatedCfg, next)
+            .then(async (pushedAt) => {
+              const doneCfg = { ...updatedCfg, lastSyncedAt: pushedAt };
+              setSyncConfig(doneCfg);
+              await saveCloudSyncConfig(doneCfg);
+              setSyncStatus('synced');
+            })
+            .catch(() => {
+              setSyncStatus('error');
+            });
+        }
+      }
+    },
+    [syncConfig]
+  );
 
   const forecasts = useMemo<Record<string, ConsumptionForecast>>(() => {
     if (!state) return {};
@@ -665,13 +762,170 @@ export function PantryProvider({ children }: { children: React.ReactNode }) {
 
   const clearAllData = useCallback(async () => {
     const blank = await pantryRepository.clearAllData();
-    setState(blank);
-  }, []);
+    await persist(blank, { clearedAt: new Date().toISOString() });
+  }, [persist]);
 
   const resetDemoData = useCallback(async () => {
     const fresh = await pantryRepository.resetToDemo();
-    setState(fresh);
+    await persist(fresh);
+  }, [persist]);
+
+  const runBidirectionalSync = useCallback(
+    async (cfg: CloudSyncConfig, current: PersistedState): Promise<boolean> => {
+      if (!cfg.enabled || !cfg.syncCode) return false;
+      setSyncStatus('syncing');
+      try {
+        const remote = await pullCloudSnapshot(cfg);
+        let nextState = current;
+        let nextCleared = cfg.lastClearedAt;
+        let nextDeleted = cfg.deletedIds;
+        if (remote) {
+          const merged = mergePersistedStates({
+            local: current,
+            remote: remote.state,
+            localClearedAt: cfg.lastClearedAt,
+            remoteClearedAt: remote.lastClearedAt,
+            localDeletedIds: cfg.deletedIds,
+            remoteDeletedIds: remote.deletedIds,
+          });
+          nextState = merged.mergedState;
+          nextCleared = merged.mergedClearedAt;
+          nextDeleted = merged.mergedDeletedIds;
+          setState(nextState);
+          await pantryRepository.saveAll(nextState);
+        }
+        const prePush: CloudSyncConfig = {
+          ...cfg,
+          lastClearedAt: nextCleared,
+          deletedIds: nextDeleted,
+        };
+        const pushedAt = await pushCloudSnapshot(prePush, nextState);
+        const finalCfg: CloudSyncConfig = {
+          ...prePush,
+          lastSyncedAt: pushedAt,
+          lastRevision: (remote?.revision ?? cfg.lastRevision ?? 0) + 1,
+        };
+        setSyncConfig(finalCfg);
+        await saveCloudSyncConfig(finalCfg);
+        setSyncStatus('synced');
+        setSyncMessage(`Synced ${finalCfg.syncCode} (Cloudflare D1)`);
+        return true;
+      } catch (err: any) {
+        setSyncStatus('error');
+        setSyncMessage(err?.message || 'Cloud sync failed');
+        return false;
+      }
+    },
+    []
+  );
+
+  const enableCloudSync = useCallback(
+    async (code?: string, customEndpointUrl?: string): Promise<string> => {
+      if (!state || !syncConfig) throw new Error('App not ready');
+      const normalized = code && code.trim() ? normalizeSyncCode(code) : generateSyncCode();
+      const nextCfg: CloudSyncConfig = {
+        ...syncConfig,
+        enabled: true,
+        syncCode: normalized,
+        customEndpointUrl: customEndpointUrl?.trim() ?? syncConfig.customEndpointUrl ?? '',
+      };
+      setSyncConfig(nextCfg);
+      await saveCloudSyncConfig(nextCfg);
+      await runBidirectionalSync(nextCfg, state);
+      return normalized;
+    },
+    [state, syncConfig, runBidirectionalSync]
+  );
+
+  const disableCloudSync = useCallback(async () => {
+    if (!syncConfig) return;
+    const nextCfg: CloudSyncConfig = { ...syncConfig, enabled: false };
+    setSyncConfig(nextCfg);
+    await saveCloudSyncConfig(nextCfg);
+    setSyncStatus('idle');
+    setSyncMessage('Cloud sync paused');
+  }, [syncConfig]);
+
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    if (!state || !syncConfig || !syncConfig.enabled || !syncConfig.syncCode) return false;
+    return runBidirectionalSync(syncConfig, state);
+  }, [state, syncConfig, runBidirectionalSync]);
+
+  // Background Cloudflare D1 sync poll every 25s when enabled
+  useEffect(() => {
+    if (!syncConfig?.enabled || !syncConfig?.syncCode || !state) return;
+    const timer = setInterval(async () => {
+      try {
+        const remote = await pullCloudSnapshot(syncConfig);
+        if (!remote || remote.deviceId === syncConfig.deviceId) return;
+        if (syncConfig.lastSyncedAt && remote.pushedAt <= syncConfig.lastSyncedAt) return;
+        const merged = mergePersistedStates({
+          local: state,
+          remote: remote.state,
+          localClearedAt: syncConfig.lastClearedAt,
+          remoteClearedAt: remote.lastClearedAt,
+          localDeletedIds: syncConfig.deletedIds,
+          remoteDeletedIds: remote.deletedIds,
+        });
+        setState(merged.mergedState);
+        await pantryRepository.saveAll(merged.mergedState);
+        const nextCfg: CloudSyncConfig = {
+          ...syncConfig,
+          lastSyncedAt: remote.pushedAt,
+          lastClearedAt: merged.mergedClearedAt,
+          deletedIds: merged.mergedDeletedIds,
+          lastRevision: remote.revision,
+        };
+        setSyncConfig(nextCfg);
+        await saveCloudSyncConfig(nextCfg);
+        setSyncStatus('synced');
+      } catch {
+        // Silent background retry
+      }
+    }, 25000);
+    return () => clearInterval(timer);
+  }, [syncConfig, state]);
+
+  // Auto-pair when opened via ?sync=CODE QR link
+  useEffect(() => {
+    if (!state || !syncConfig) return;
+    const handleUrl = async (url: string | null) => {
+      if (!url) return;
+      const m = url.match(/[?&]sync=([A-Za-z0-9-]+)/i);
+      if (!m?.[1]) return;
+      const code = normalizeSyncCode(m[1]);
+      if (code && (!syncConfig.enabled || syncConfig.syncCode !== code)) {
+        try {
+          await enableCloudSync(code);
+          if (typeof window !== 'undefined' && window.history?.replaceState) {
+            window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+          }
+        } catch {
+          // Ignore malformed link
+        }
+      }
+    };
+    if (typeof window !== 'undefined' && window.location?.href) {
+      handleUrl(window.location.href);
+      return;
+    }
+    Linking.getInitialURL().then(handleUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      handleUrl(url);
+    });
+    return () => sub.remove();
+  }, [Boolean(state), Boolean(syncConfig), syncConfig?.enabled, syncConfig?.syncCode, enableCloudSync]);
+
+  const setLanguage = useCallback(async (lang: AppLanguage) => {
+    setLanguageState(lang);
+    await AsyncStorage.setItem(LANG_STORAGE_KEY, lang).catch(() => {});
   }, []);
+
+  const toggleLanguage = useCallback(async () => {
+    const next: AppLanguage = language === 'el' ? 'en' : 'el';
+    setLanguageState(next);
+    await AsyncStorage.setItem(LANG_STORAGE_KEY, next).catch(() => {});
+  }, [language]);
 
   const value: PantryContextValue = {
     loading,
@@ -688,6 +942,15 @@ export function PantryProvider({ children }: { children: React.ReactNode }) {
     weeklyCalories,
     zeroWasteMeals,
     lastReminderSyncCount,
+    language,
+    setLanguage,
+    toggleLanguage,
+    syncConfig,
+    syncStatus,
+    syncMessage,
+    enableCloudSync,
+    disableCloudSync,
+    syncNow,
     addInventoryBatch,
     importParsedReceipt,
     quickConsumeProduct,

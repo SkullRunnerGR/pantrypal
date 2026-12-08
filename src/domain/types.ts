@@ -1,3 +1,5 @@
+export type AppLanguage = 'el' | 'en';
+
 export type BaseUnit = 'g' | 'ml' | 'count';
 
 export type MeasurementUnit =
@@ -65,12 +67,9 @@ export interface Product {
   brand?: string | null;
   category: FoodCategory;
   defaultUnit: BaseUnit;
-  /** Standard retail package size in defaultUnit */
   defaultPackageQty: number;
-  /** Typical single serving size in defaultUnit */
   servingSize: number;
   servingLabel: string;
-  /** Nutrition per 100 base units (or per 1 count when defaultUnit === 'count') */
   kcalPer100: number;
   proteinPer100: number;
   carbsPer100: number;
@@ -91,8 +90,8 @@ export interface InventoryBatch {
   initialQty: number;
   remainingQty: number;
   unit: BaseUnit;
-  purchasedAt: string; // ISO date string
-  expiresAt: string;   // ISO date string
+  purchasedAt: string;
+  expiresAt: string;
   storageLocation: StorageLocation;
   unitCost: number;
   status: BatchStatus;
@@ -126,7 +125,7 @@ export interface MealLog {
   userId: string;
   mealType: MealType;
   title: string;
-  loggedAt: string; // ISO timestamp
+  loggedAt: string;
   items: MealItem[];
   totalKcal: number;
   totalProteinG: number;
@@ -142,44 +141,34 @@ export interface ConsumptionEvent {
   productId: string;
   batchId?: string | null;
   mealLogId?: string | null;
-  quantityDelta: number; // positive number consumed in product's base unit
+  quantityDelta: number;
   unit: BaseUnit;
   source: ConsumptionSource;
-  occurredAt: string; // ISO timestamp
-  dayOfWeek: number;  // 0 (Sun) - 6 (Sat)
+  occurredAt: string;
+  dayOfWeek: number;
 }
 
 export interface ConsumptionForecast {
   productId: string;
   currentStock: number;
   unit: BaseUnit;
-  /** Learned daily consumption rate in base unit/day */
   dailyRateMean: number;
   dailyRateStd: number;
-  /** Normalized 7-element array (Sun..Sat) averaging to 1.0 */
   dowMultipliers: number[];
-  /** Number of active observation days backing this forecast */
   observationDays: number;
-  /** Expected days until depletion (P50) */
   daysRemaining: number;
-  /** Earliest likely days remaining (P10, faster usage) */
   p10DaysRemaining: number;
-  /** Latest likely days remaining (P90, slower usage) */
   p90DaysRemaining: number;
-  predictedDepletionDate: string; // YYYY-MM-DD
+  predictedDepletionDate: string;
   p10DepletionDate: string;
   p90DepletionDate: string;
-  /** 0 - 100 confidence score */
   confidenceScore: number;
-  /** Safety stock buffer in days */
   safetyStockDays: number;
-  /** Recommended date to reorder before stockout */
-  reorderDate: string; // YYYY-MM-DD
+  reorderDate: string;
   daysUntilReorder: number;
-  /** Dual-clock spoilage analytics */
   earliestExpiryDate: string | null;
   daysUntilEarliestExpiry: number | null;
-  spoilageRiskScore: number; // 0 - 1
+  spoilageRiskScore: number;
   projectedWasteQty: number;
   urgencyStatus: 'out' | 'critical' | 'low' | 'expiring' | 'healthy';
   computedAt: string;
@@ -204,14 +193,14 @@ export interface ShoppingListItem {
 
 export interface ShoppingTripPlan {
   id: string;
-  scheduledDate: string; // YYYY-MM-DD
+  scheduledDate: string;
   daysUntilTrip: number;
   reason: string;
   criticalCount: number;
   upcomingCount: number;
   estimatedTotal: number;
   items: ShoppingListItem[];
-  reminderDate: string; // ISO timestamp for notification
+  reminderDate: string;
   status: 'scheduled' | 'completed';
 }
 
@@ -232,7 +221,7 @@ export interface ParsedReceiptLine {
   normalizedName: string;
   matchedProductId: string | null;
   matchedProductName: string | null;
-  matchConfidence: number; // 0 - 1
+  matchConfidence: number;
   quantity: number;
   unit: BaseUnit;
   price: number;
@@ -267,7 +256,7 @@ export interface RecipeTemplate {
 
 export interface ZeroWasteMealRecommendation {
   recipe: RecipeTemplate;
-  score: number; // 0 - 100
+  score: number;
   rescuedItems: Array<{
     productId: string;
     productName: string;
@@ -278,3 +267,27 @@ export interface ZeroWasteMealRecommendation {
   nutrition: NutritionTotals;
   fitsRemainingCalories: boolean;
 }
+
+export interface PersistedPantryState {
+  profile: UserProfile;
+  products: Product[];
+  batches: InventoryBatch[];
+  events: ConsumptionEvent[];
+  meals: MealLog[];
+  receipts: ReceiptRecord[];
+  manualShoppingItems: ShoppingListItem[];
+  checkedShoppingMap: Record<string, boolean>;
+}
+
+export interface CloudSyncConfig {
+  enabled: boolean;
+  syncCode: string;
+  customEndpointUrl: string;
+  deviceId: string;
+  lastSyncedAt: string | null;
+  lastClearedAt: string | null;
+  deletedIds: string[];
+  lastRevision?: number;
+}
+
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
