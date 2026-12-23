@@ -1,58 +1,34 @@
-# PantryPulse (iOS & Android)
+# PantryPal (Android, iOS & Web)
 
-**PantryPulse** is a cross-platform **iOS & Android** predictive grocery inventory, automatic calorie/macro tracking, and smart shopping-trip scheduling app built with **React Native (Expo SDK 58 + Expo Router + TypeScript)** and an **offline-first SQLite + on-device ML** architecture.
+**PantryPal** is a bilingual (**English / Ελληνικά**) smart pantry, grocery receipt OCR, AI food-photo calorie tracker, and zero-waste kitchen companion built with **Expo (React Native + Web)**, **on-device ML**, and **Cloudflare Edge (Workers, D1, KV, Workers AI)**.
 
-## Core Capabilities
+- **Web App:** https://pantrypal-gr.web.app
+- **Privacy Policy:** https://pantrypal-gr.web.app/privacy
+- **Android Package:** `pantrypal.app` (v2.1.0 / `versionCode 7`)
 
-- **Inventory & Intake Tracking**
-  - **Barcode Scanning** (`expo-camera` EAN-13/UPC-A) backed by local cache + live **Open Food Facts API v2** lookup (`src/services/barcodeService.ts`).
-  - **Real On-Device Receipt OCR** (`expo-text-extractor` + `src/services/ocrService.ts` + `src/ml/receiptParser.ts`):
-    - **iOS**: Native **Apple Vision** (`VNRecognizeTextRequest`) — works 100% offline with zero API keys.
-    - **Android**: Native **Google ML Kit Text Recognition** (with `com.google.mlkit.vision.DEPENDENCIES=ocr` auto-download via `plugins/withMlKitOcr.js`) — works offline with zero API keys.
-    - **Web**: In-browser **Tesseract.js** OCR fallback.
-    - **Optional Cloud Override**: Set `EXPO_PUBLIC_GOOGLE_VISION_API_KEY` or `EXPO_PUBLIC_OCR_ENDPOINT` if you prefer cloud Vision OCR.
-    - Handles real single-line, split-line, and two-column receipt OCR layouts, expands merchant POS abbreviations, normalizes units (`oz/lb/dz/fl oz` -> `g/ml/count`), and fuzzy-matches catalog nutrition.
-  - **Closed-Loop Meal Logging** (`app/(tabs)/meals.tsx` + `src/ml/nutritionCalculator.ts`): automatic calorie, protein, carbs, fat, and fiber calculation with **FIFO (earliest-expiry-first) pantry deduction**.
-- **Predictive ML Analytics (`src/ml/depletionForecaster.ts`)**
-  - **Empirical Bayes Cold-Start Shrinkage** scaled by household size ($H^{0.85}$).
-  - **Huber Outlier Dampening** so hosting spikes don't distort daily velocity.
-  - **EWMA + 7-Day Seasonality Multipliers** with forward day-by-day simulation and **P10 / P50 / P90 depletion confidence bands**.
-  - **Dual-Clock Spoilage Risk & Zero-Waste Meal Recommendations** (`src/ml/spoilageAndMeals.ts`).
-- **Smart Scheduling (`src/ml/shoppingScheduler.ts` + `src/services/notificationService.ts`)**
-  - Consolidates upcoming stockouts into an optimal shopping trip date aligned with preferred shopping weekdays.
-  - Computes **shelf-life-capped** purchase quantities to avoid overbuying perishables.
-  - Schedules local iOS & Android reminders via `expo-notifications`.
-  - One-tap **Complete Trip → Restock Pantry** feedback loop.
+## What's Inside (`v2.1.0`)
 
-## Building & Installing on Device
-
-### Android (Installable `.apk`)
-Compiled locally via Gradle (`./gradlew assembleRelease`) into `android/app/build/outputs/apk/release/app-release.apk` (or via EAS Build):
-```bash
-# Transfer app-release.apk to your Android phone and open to install, or via USB:
-adb install android/app/build/outputs/apk/release/app-release.apk
-
-# Or build via EAS cloud:
-npx eas-cli build --platform android --profile preview
-```
-
-### iOS (Installable `.ipa`)
-iOS `.ipa` binaries require macOS/Xcode code-signing (either via **EAS Build** cloud macOS builders or locally on a Mac with Xcode):
-```bash
-# Option 1: Cloud build & sign for direct iPhone installation (requires Expo + Apple Developer account)
-npx eas-cli login
-npx eas-cli build --platform ios --profile preview
-
-# Option 2: Build locally on macOS using the generated Xcode project
-cd ios && pod install
-open PantryPulse.xcworkspace
-```
+- **Cloudflare Edge Powered (Zero API Keys Required)**
+  - **Private Household Cloud Sync (Cloudflare D1):** Encrypted household vault with QR code pairing and tombstone CRDT merge across Android, iOS, and Web.
+  - **Cloudflare Workers AI Vision:** Fast receipt OCR (`POST /api/ai/receipt`) and food photo calorie & macro estimation (`POST /api/ai/food`) with automatic fallback to on-device ML.
+  - **Global Barcode Cache + AI Nutrition Fallback (Cloudflare KV):** Instant barcode lookups backed by KV edge cache, Open Food Facts, and Workers AI fallback.
+  - **Zero-Waste AI Chef (`POST /api/ai/recipes`):** Generates Greek & international recipes prioritizing pantry items expiring soon.
+  - **CORS-Safe Greek QR Receipt Proxy (`POST /api/qr-receipt`):** Parses Epsilon Digital, AADE myDATA, SoftOne, and Impact digital receipts on both mobile and web.
+- **On-Device AI & Greek Kitchen Intelligence**
+  - **121-Dish Greek & International Food Database** paired with on-device **SigLIP 2**, **Google Food V1**, and **MobileNet** classifiers.
+  - **Receipt OCR & Greek Supermarket Dictionary:** 379 Greek receipt abbreviations, native ML Kit / Apple Vision / Tesseract.js OCR, barcode extraction, VAT stripping, and fuzzy catalog matching.
+  - **Live Nutrition Search & Label OCR:** USDA FoodData Central + Open Food Facts search and nutrition label scanning.
+- **Smart Pantry, Tracking & Liquid Glass UI**
+  - **Predictive Depletion & Spoilage Forecaster:** Empirical Bayes + EWMA with 7-day seasonality and P10/P50/P90 depletion bands.
+  - **Closed-Loop Meal Logging, Water Tracker & 1-Tap Favorites:** Automatic FIFO (earliest-expiry-first) pantry deduction.
+  - **Smart Shopping Scheduler & Monthly Grocery Budget:** Consolidates upcoming stockouts into optimal trips and tracks monthly spend and price changes.
+  - **Liquid Glass UI:** Responsive desktop sidebar and mobile tab bar.
 
 ## Development & Tests
 
 ```bash
 npm install
-npm run test       # Vitest ML, OCR parser, nutrition & scheduler unit tests
 npm run typecheck  # Strict TypeScript check
-npm start          # Launch Expo dev server
+npm test           # Vitest unit tests (OCR, forecaster, nutrition, scheduler)
+npm start          # Launch Expo dev server (Android / iOS / Web)
 ```
